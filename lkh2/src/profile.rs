@@ -753,6 +753,12 @@ pub fn chrome_158_h2() -> H2Profile {
     chrome_157_h2()
 }
 
+/// Chrome 159.0.8154.59 H2 navigation captured on 2026-12-09.
+/// SETTINGS, window, pseudo-header order and navigation priority match Chrome 157.
+pub fn chrome_159_h2() -> H2Profile {
+    chrome_157_h2()
+}
+
 /// Returns the Chrome 131 H2 fingerprint profile.
 ///
 /// Same H2 parameters as Chrome 144 (H2 fingerprint hasn't changed).

@@ -138,6 +138,7 @@ fn preset_names() -> &'static [&'static str] {
         "chrome_156",
         "chrome_157",
         "chrome_158",
+        "chrome_159",
         "firefox_133",
         "firefox_147",
         "firefox_156",

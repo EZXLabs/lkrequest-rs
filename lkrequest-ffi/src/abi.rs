@@ -198,7 +198,7 @@ pub extern "C" fn lk_feature_supported(name: *const c_char) -> bool {
             Ok("async") => true,
             Ok("streaming") => true,
             Ok("preset-discovery") => true,
-            Ok("tls-profile-json") => true,
+            Ok("tls-profile-extraction") | Ok("tls-profile-json") => true,
             Ok("h2-profile-json") => true,
             Ok("preset-bundle-v2") => true,
             Ok("diagnostics") => true,

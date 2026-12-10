@@ -8,7 +8,7 @@ pub(crate) mod decoder;
 pub(crate) mod huffman;
 mod table;
 
-use crate::policy::HpackEncodePolicy;
+use crate::policy::{HpackEncodePolicy, HpackFieldEncoding};
 use table::{find_header, DynamicTable, TableMatch};
 
 /// HPACK encoder with Huffman support and configurable encoding policy.
@@ -40,7 +40,7 @@ impl Encoder {
     /// Encode headers using a given `HpackEncodePolicy`.
     ///
     /// Each header is encoded according to the policy's decision:
-    /// - `Indexed` → try full indexed, else incremental with Huffman
+    /// - `Indexed` → try full indexed, then use the policy's literal fallback
     /// - `IncrementalIndexing` → literal with incremental indexing
     /// - `WithoutIndexing` → literal without indexing
     /// - `NeverIndexed` → literal never indexed (sensitive)
@@ -52,14 +52,26 @@ impl Encoder {
         let mut buf = Vec::with_capacity(headers.len() * 32);
         self.emit_pending_table_size_update(&mut buf);
         for (name, value) in headers {
-            let (n, v) = (name.as_ref(), value.as_ref());
-            let encoding = policy.encoding_for(n, v);
-            self.encode_header(n.as_bytes(), v.as_bytes(), encoding, &mut buf);
+            let (name, value) = (name.as_ref(), value.as_ref());
+            let table_match = find_header(name.as_bytes(), value.as_bytes(), &self.dynamic);
+            let mut encoding = policy.encoding_for(name, value);
+            if encoding == HpackFieldEncoding::Indexed
+                && !matches!(table_match, Some(TableMatch::Full(_)))
+            {
+                encoding = policy.encoding_for_index_miss(name, value);
+            }
+            self.encode_header(
+                name.as_bytes(),
+                value.as_bytes(),
+                table_match,
+                encoding,
+                &mut buf,
+            );
         }
         buf
     }
 
-    /// Encode headers with Chrome-like defaults (indexed + Huffman).
+    /// Encode headers with the default indexing and Huffman policy.
     pub fn encode_owned<N: AsRef<str>, V: AsRef<str>>(&mut self, headers: &[(N, V)]) -> Vec<u8> {
         let mut buf = Vec::with_capacity(headers.len() * 32);
         self.emit_pending_table_size_update(&mut buf);
@@ -73,7 +85,7 @@ impl Encoder {
         buf
     }
 
-    /// Encode a `(&str, &str)` iterator with Chrome-like defaults.
+    /// Encode a `(&str, &str)` iterator with the default policy.
     pub fn encode<'a, I>(&mut self, headers: I) -> Vec<u8>
     where
         I: IntoIterator<Item = (&'a str, &'a str)>,
@@ -111,8 +123,6 @@ impl Encoder {
     }
 
     fn encode_header_default(&mut self, name: &[u8], value: &[u8], buf: &mut Vec<u8>) {
-        use crate::policy::HpackFieldEncoding;
-
         let encoding = if name.starts_with(b":") {
             HpackFieldEncoding::Indexed
         } else {
@@ -120,20 +130,18 @@ impl Encoder {
                 huffman_value: true,
             }
         };
-        self.encode_header(name, value, encoding, buf);
+        let table_match = find_header(name, value, &self.dynamic);
+        self.encode_header(name, value, table_match, encoding, buf);
     }
 
     fn encode_header(
         &mut self,
         name: &[u8],
         value: &[u8],
-        encoding: crate::policy::HpackFieldEncoding,
+        table_match: Option<TableMatch>,
+        encoding: HpackFieldEncoding,
         buf: &mut Vec<u8>,
     ) {
-        use crate::policy::HpackFieldEncoding;
-
-        let table_match = find_header(name, value, &self.dynamic);
-
         match encoding {
             HpackFieldEncoding::Indexed => match table_match {
                 Some(TableMatch::Full(idx)) => {
@@ -469,6 +477,99 @@ mod tests {
             .map(|(n, v)| (String::from_utf8(n).unwrap(), String::from_utf8(v).unwrap()))
             .collect();
         assert_eq!(decoded_strings, headers);
+    }
+
+    #[test]
+    fn chrome_path_misses_do_not_shift_dynamic_indices() {
+        use crate::policy::ChromeHpackPolicy;
+
+        let mut encoder = Encoder::with_default_size();
+        let policy = ChromeHpackPolicy;
+        assert_eq!(
+            encoder.encode_with_policy(&[(":path", "/")], &policy),
+            [0x84]
+        );
+        assert_eq!(
+            encoder.encode_with_policy(&[(":path", "/index.html")], &policy),
+            [0x85]
+        );
+        encoder.encode_with_policy(&[("x-state-probe", "stable")], &policy);
+
+        let path_a = [
+            0x04, 0x8d, 0x62, 0xb1, 0xa6, 0x75, 0xab, 0xb0, 0xf1, 0x95, 0x61, 0xff, 0x9e, 0x60,
+            0x0f, 0xbe,
+        ];
+        let path_b = [
+            0x04, 0x8d, 0x62, 0xb1, 0xa6, 0x75, 0xab, 0xb0, 0xf1, 0x95, 0x68, 0xff, 0xcf, 0x30,
+            0x0b, 0xbe,
+        ];
+        for (path, expected) in [
+            ("/path-probe-a?x=1", path_a),
+            ("/path-probe-a?x=1", path_a),
+            ("/path-probe-b?x=2", path_b),
+            ("/path-probe-a?x=1", path_a),
+        ] {
+            let headers = [(":path", path), ("x-state-probe", "stable")];
+            assert_eq!(encoder.encode_with_policy(&headers, &policy), expected);
+        }
+        assert_eq!(
+            encoder.encode_with_policy(&[(":path", "/a")], &policy),
+            [0x04, 0x02, b'/', b'a']
+        );
+    }
+
+    #[test]
+    fn chrome_path_uses_a_full_dynamic_match() {
+        use crate::policy::{ChromeHpackPolicy, DefaultHpackPolicy};
+
+        let mut encoder = Encoder::with_default_size();
+        let headers = [(":path", "/api")];
+        assert_eq!(
+            encoder.encode_with_policy(&headers, &DefaultHpackPolicy)[0],
+            0x44
+        );
+        assert_eq!(
+            encoder.encode_with_policy(&headers, &ChromeHpackPolicy),
+            [0xbe]
+        );
+    }
+
+    #[test]
+    fn chrome_only_indexes_authority_on_pseudo_header_miss() {
+        use crate::policy::ChromeHpackPolicy;
+
+        let mut encoder = Encoder::with_default_size();
+        let mut decoder = decoder::Decoder::new(4096);
+        let policy = ChromeHpackPolicy;
+        let authority = [(":authority", "example.com")];
+        let first_authority = encoder.encode_with_policy(&authority, &policy);
+        assert_eq!(first_authority[0], 0x41);
+        decoder.decode(&first_authority).unwrap();
+
+        for (name, value, prefix) in [
+            (":method", "PROPFIND", 0x02),
+            (":scheme", "custom", 0x06),
+            (":status", "418", 0x08),
+            (":protocol", "websocket", 0x00),
+        ] {
+            let headers = [(name, value)];
+            let block = encoder.encode_with_policy(&headers, &policy);
+            assert_eq!(block[0], prefix, "{name} = {value}");
+            assert_eq!(
+                decoder.decode(&block).unwrap(),
+                [(name.as_bytes().to_vec(), value.as_bytes().to_vec())]
+            );
+            assert_eq!(encoder.encode_with_policy(&headers, &policy), block);
+            assert_eq!(encoder.encode_with_policy(&authority, &policy), [0xbe]);
+        }
+        assert_eq!(
+            encoder.encode_with_policy(&[(":method", "GET")], &policy),
+            [0x82]
+        );
+        assert_eq!(
+            encoder.encode_with_policy(&[(":scheme", "https")], &policy),
+            [0x87]
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use lktls::profile::types::{
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// A parsed TLS ClientHello message.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ParsedClientHello {
     /// Protocol version from the ClientHello header (typically 0x0303).
     pub protocol_version: u16,
@@ -29,7 +29,7 @@ pub struct ParsedClientHello {
 }
 
 /// A single TLS extension from a ClientHello.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ParsedExtension {
     /// Extension type code-point.
     pub extension_type: u16,
@@ -43,7 +43,7 @@ pub struct ParsedExtension {
 
 /// Returns `true` if `v` is a GREASE value (RFC 8701).
 pub fn is_grease_value(v: u16) -> bool {
-    v & 0x0f0f == 0x0a0a
+    lktls::handshake::client_hello_wire::is_grease(v)
 }
 
 fn tls_version_from_u16(v: u16) -> TlsVersion {
@@ -69,120 +69,21 @@ fn tls_version_from_u16(v: u16) -> TlsVersion {
 ///
 /// Returns [`ParseError`] if the data is truncated or malformed.
 pub fn parse_client_hello(data: &[u8]) -> Result<ParsedClientHello, ParseError> {
-    let mut pos = 0;
-
-    // Skip TLS record header if present (0x16 = Handshake)
-    if data.len() >= 6 && data[0] == 0x16 {
-        pos = 5;
-    }
-
-    if pos + 4 > data.len() {
-        return Err(ParseError::DataTooShort(
-            "data too short for handshake header".into(),
-        ));
-    }
-    if data[pos] != 0x01 {
-        return Err(ParseError::UnexpectedValue(format!(
-            "expected ClientHello type (0x01), got 0x{:02x}",
-            data[pos]
-        )));
-    }
-    pos += 4; // skip HandshakeType(1) + Length(3)
-
-    // Protocol version (2 bytes)
-    if pos + 2 > data.len() {
-        return Err(ParseError::DataTooShort(
-            "data too short for protocol version".into(),
-        ));
-    }
-    let protocol_version = u16::from_be_bytes([data[pos], data[pos + 1]]);
-    pos += 2;
-
-    // Random (32 bytes)
-    if pos + 32 > data.len() {
-        return Err(ParseError::DataTooShort("data too short for random".into()));
-    }
-    pos += 32;
-
-    // Session ID
-    if pos + 1 > data.len() {
-        return Err(ParseError::DataTooShort(
-            "data too short for session ID length".into(),
-        ));
-    }
-    let session_id_length = data[pos];
-    pos += 1 + session_id_length as usize;
-
-    // Cipher suites
-    if pos + 2 > data.len() {
-        return Err(ParseError::DataTooShort(
-            "data too short for cipher suites length".into(),
-        ));
-    }
-    let cs_len = u16::from_be_bytes([data[pos], data[pos + 1]]) as usize;
-    pos += 2;
-    if pos + cs_len > data.len() {
-        return Err(ParseError::DataTooShort(
-            "data too short for cipher suites".into(),
-        ));
-    }
-    let mut cipher_suites = Vec::new();
-    let cs_end = pos + cs_len;
-    while pos + 2 <= cs_end {
-        cipher_suites.push(u16::from_be_bytes([data[pos], data[pos + 1]]));
-        pos += 2;
-    }
-
-    // Compression methods
-    if pos + 1 > data.len() {
-        return Err(ParseError::DataTooShort(
-            "data too short for compression methods".into(),
-        ));
-    }
-    let comp_len = data[pos] as usize;
-    pos += 1;
-    if pos + comp_len > data.len() {
-        return Err(ParseError::DataTooShort(
-            "data too short for compression methods data".into(),
-        ));
-    }
-    let compression_methods = data[pos..pos + comp_len].to_vec();
-    pos += comp_len;
-
-    // Extensions
-    let mut extensions = Vec::new();
-    if pos + 2 <= data.len() {
-        let ext_total = u16::from_be_bytes([data[pos], data[pos + 1]]) as usize;
-        pos += 2;
-        let ext_end = pos + ext_total;
-
-        while pos + 4 <= ext_end && pos + 4 <= data.len() {
-            let ext_type = u16::from_be_bytes([data[pos], data[pos + 1]]);
-            let ext_data_len = u16::from_be_bytes([data[pos + 2], data[pos + 3]]) as usize;
-            pos += 4;
-
-            let ext_data = if ext_data_len > 0 && pos + ext_data_len <= data.len() {
-                let d = data[pos..pos + ext_data_len].to_vec();
-                pos += ext_data_len;
-                d
-            } else {
-                pos += ext_data_len;
-                Vec::new()
-            };
-
-            extensions.push(ParsedExtension {
-                extension_type: ext_type,
-                data: ext_data,
-            });
-        }
-    }
-
+    let wire = lktls::handshake::client_hello_wire::ClientHelloWire::parse(data)
+        .map_err(|error| ParseError::UnexpectedValue(error.to_string()))?;
     Ok(ParsedClientHello {
-        protocol_version,
-        session_id_length,
-        cipher_suites,
-        compression_methods,
-        extensions,
+        protocol_version: wire.protocol_version,
+        session_id_length: wire.session_id.len() as u8,
+        cipher_suites: wire.cipher_suites,
+        compression_methods: wire.compression_methods,
+        extensions: wire
+            .extensions
+            .iter()
+            .map(|extension| ParsedExtension {
+                extension_type: extension.extension_type,
+                data: wire.handshake[extension.payload.clone()].to_vec(),
+            })
+            .collect(),
     })
 }
 
@@ -357,7 +258,9 @@ pub fn extract_delegated_credentials(data: &[u8]) -> Option<DelegatedCredentialC
 /// Build a [`TlsProfile`] from a parsed ClientHello.
 ///
 /// This examines the ClientHello's extensions and cipher suites to construct
-/// a complete profile that can be used with `lkrequest::TlsConnector`.
+/// a best-effort profile. Prefer [`crate::extract_tls_profile`] for explicit
+/// observations and review notes, or [`crate::mirror_tls_client_hello`] for
+/// strict initial ClientHello mirroring.
 ///
 /// # Arguments
 ///
@@ -577,20 +480,18 @@ pub fn build_tls_profile(name: &str, ch: &ParsedClientHello) -> TlsProfile {
             None
         },
         session_resumption: Default::default(),
+        client_hello_mirror: None,
     }
 }
 
-/// Round-trip fidelity tests for the ClientHello mirror.
+/// Hash-field round-trip tests for legacy profile extraction.
 ///
 /// For each browser preset we treat the preset's *encoded* ClientHello as a
-/// stand-in for a real captured one, mirror it (`parse_client_hello` →
-/// `build_tls_profile`), re-encode the mirror, and compare TLS fingerprints. A
-/// faithful mirror must reproduce the same JA3 / JA3N / JA4. This is the test
-/// the audit flagged as missing — it empirically measures whether the
-/// "semantic re-synthesis" (Generic style + Auto-regenerated extensions)
-/// preserves the fingerprint, including for non-Chrome families.
+/// stand-in for a real captured one, extract it (`parse_client_hello` →
+/// `build_tls_profile`), re-encode, and compare hash-visible fields. These
+/// compatibility tests cover best-effort extraction, not strict byte mirroring.
 #[cfg(test)]
-mod mirror_roundtrip {
+mod extraction_fingerprint_roundtrip {
     use super::{build_tls_profile, parse_client_hello};
     use crate::fingerprint::{collect_tls_fingerprint, TlsFingerprintCollection};
     use lktls::handshake::client_hello::ClientHelloBuilder;
@@ -606,9 +507,9 @@ mod mirror_roundtrip {
         collect_tls_fingerprint(&parsed)
     }
 
-    /// Returns `Err(diagnostic)` if the mirror round-trip changed the fingerprint;
+    /// Returns `Err(diagnostic)` if extraction changed the fingerprint;
     /// the caller asserts so each `#[test]` carries an explicit assertion.
-    fn mirror_fingerprint_diff(name: &str, profile: TlsProfile) -> Result<(), String> {
+    fn extraction_fingerprint_diff(name: &str, profile: TlsProfile) -> Result<(), String> {
         // 1. Encode the preset as a stand-in for a captured real ClientHello.
         let out = ClientHelloBuilder::new(&profile, "example.com")
             .build()
@@ -616,7 +517,7 @@ mod mirror_roundtrip {
         let parsed_orig = parse_client_hello(&out.message).expect("parse original");
         let fp_orig = collect_tls_fingerprint(&parsed_orig);
 
-        // 2. Mirror it, then re-encode + fingerprint the mirror.
+        // 2. Extract, then re-encode and compare only fingerprint fields.
         let mirror = build_tls_profile("mirror", &parsed_orig);
         let fp_mirror = encode_and_fingerprint(&mirror);
 
@@ -632,10 +533,8 @@ mod mirror_roundtrip {
         if fp_orig.ja4_prefix != fp_mirror.ja4_prefix {
             return Err(format!("[{name}] JA4 prefix differs"));
         }
-        // JA3 (order-sensitive) — the mirror keeps the captured extension order
-        // (randomization disabled), so a mismatch here pinpoints an extension
-        // ORDER or per-extension byte-encoding discrepancy under the mirror's
-        // Generic style / Auto-regeneration.
+        // JA3 checks ordering of the hash-visible fields. It does not cover
+        // arbitrary extension payloads, padding, or TLS record boundaries.
         if fp_orig.ja3_hash != fp_mirror.ja3_hash {
             return Err(format!(
                 "[{name}] JA3 differs (order / byte-encoding):\n  orig:   {}\n  mirror: {}",
@@ -646,20 +545,22 @@ mod mirror_roundtrip {
     }
 
     #[test]
-    fn mirror_preserves_chrome_144() {
-        let result = mirror_fingerprint_diff("chrome_144", lktls::profile::presets::chrome_144());
+    fn extraction_preserves_chrome_144_fingerprint() {
+        let result =
+            extraction_fingerprint_diff("chrome_144", lktls::profile::presets::chrome_144());
         assert!(result.is_ok(), "{}", result.unwrap_err());
     }
 
     #[test]
-    fn mirror_preserves_firefox_147() {
-        let result = mirror_fingerprint_diff("firefox_147", lktls::profile::presets::firefox_147());
+    fn extraction_preserves_firefox_147_fingerprint() {
+        let result =
+            extraction_fingerprint_diff("firefox_147", lktls::profile::presets::firefox_147());
         assert!(result.is_ok(), "{}", result.unwrap_err());
     }
 
     #[test]
-    fn mirror_preserves_safari_26() {
-        let result = mirror_fingerprint_diff("safari_26", lktls::profile::presets::safari_26());
+    fn extraction_preserves_safari_26_fingerprint() {
+        let result = extraction_fingerprint_diff("safari_26", lktls::profile::presets::safari_26());
         assert!(result.is_ok(), "{}", result.unwrap_err());
     }
 }

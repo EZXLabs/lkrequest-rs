@@ -184,6 +184,9 @@ impl CompiledClientConfig {
                 ));
             }
         }
+        if self.profile.client_hello_mirror.is_some() && !encoded.is_empty() {
+            return Err(invalid("strict mirror does not permit encoding overlays"));
+        }
         Ok(Arc::new(ConnectionOverlay {
             alpn,
             alps,
@@ -358,6 +361,38 @@ mod tests {
         assert!(base.offers_alpn(b"h2", None));
         assert!(!base.offers_alpn(b"h2", Some(&overlay)));
         assert!(base.offers_alpn(b"http/1.1", Some(&overlay)));
+    }
+
+    #[test]
+    fn strict_mirror_ticket_protocol_membership_uses_captured_payload() {
+        let mut profile = crate::profile::presets::chrome_155();
+        profile.randomization = None;
+        profile.session_resumption.tls13_psk = false;
+        profile.session_resumption.tls12_session_ticket = false;
+        let message = ClientHelloBuilder::new(&profile, "localhost")
+            .build()
+            .unwrap()
+            .message;
+        profile
+            .extensions
+            .iter_mut()
+            .find(|e| e.extension_type == ext_type::ALPN)
+            .unwrap()
+            .source = ExtensionSource::RawBytes {
+            data: "000d0c70726f66696c652d6f6e6c79".into(),
+        };
+        profile.client_hello_mirror = Some(crate::handshake::mirror::StrictClientHello {
+            input: crate::crypto::to_hex(&message),
+            mirror_initial_records: false,
+            confirmed_ech_grease: true,
+            confirmed_static_extensions: Vec::new(),
+        });
+        let base =
+            CompiledClientConfig::compile(profile, Transport::Tcp, CompileOptions::compatibility())
+                .unwrap();
+        assert!(base.offers_alpn(b"h2", None));
+        assert!(base.offers_alpn(b"http/1.1", None));
+        assert!(!base.offers_alpn(b"profile-only", None));
     }
 
     #[test]

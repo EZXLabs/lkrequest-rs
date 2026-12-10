@@ -33,6 +33,7 @@ pub enum PresetKind {
     Chrome156,
     Chrome157,
     Chrome158,
+    Chrome159,
     Firefox133,
     Firefox147,
     Firefox156,

@@ -51,7 +51,7 @@ older Cargo configurations, see the [0.3.0 migration notes](../CHANGELOG.md#upgr
 
 | Family | Preset names | QUIC/H3 |
 |---|---|---|
-| Chrome | `chrome_131`, `chrome_144` through `chrome_158` | Requires `quic-h3` |
+| Chrome | `chrome_131`, `chrome_144` through `chrome_159` | Requires `quic-h3` |
 | Firefox | `firefox_133`, `firefox_147`, `firefox_156` | Not provided |
 | Safari | `safari_18`, `safari_26` | Not provided |
 

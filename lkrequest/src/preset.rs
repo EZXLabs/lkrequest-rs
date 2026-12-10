@@ -256,6 +256,16 @@ fn chrome_158_quic_profile() -> Option<QuicProfile> {
     None
 }
 
+#[cfg(feature = "quic-h3")]
+fn chrome_159_quic_profile() -> Option<QuicProfile> {
+    Some(lkh3::chrome_159_quic())
+}
+
+#[cfg(not(feature = "quic-h3"))]
+fn chrome_159_quic_profile() -> Option<QuicProfile> {
+    None
+}
+
 /// Chrome 131 client preset.
 ///
 /// QUIC/H3 currently uses the shared generic Chromium profile.
@@ -544,6 +554,25 @@ pub fn chrome_158() -> ClientPreset {
         quic_tls_profile: Some(lktls::profile::presets::chrome_158_quic()),
         h2_profile: crate::h2::profile::chrome_158_h2(),
         quic_profile: chrome_158_quic_profile(),
+        default_protocol_policy: Some(ProtocolPolicy::chrome_standard()),
+        tls_session_cache_partition_policy: TlsSessionCachePartitionPolicy::Chromium,
+        header_order: header_names(crate::h2::profile::chrome_full_header_order()),
+        h3_header_order: None,
+        cookie_order: None,
+    }
+}
+
+/// Chrome 159 client preset, captured from 159.0.8154.59 on Windows.
+///
+/// Fresh TCP TLS/H2 and QUIC/H3 navigation have public capture evidence.
+/// Header values remain caller supplied. Transport and response edge-case
+/// policies inherit Chrome 157's model.
+pub fn chrome_159() -> ClientPreset {
+    ClientPreset {
+        tls_profile: lktls::profile::presets::chrome_159(),
+        quic_tls_profile: Some(lktls::profile::presets::chrome_159_quic()),
+        h2_profile: crate::h2::profile::chrome_159_h2(),
+        quic_profile: chrome_159_quic_profile(),
         default_protocol_policy: Some(ProtocolPolicy::chrome_standard()),
         tls_session_cache_partition_policy: TlsSessionCachePartitionPolicy::Chromium,
         header_order: header_names(crate::h2::profile::chrome_full_header_order()),
@@ -919,6 +948,34 @@ mod tests {
     }
 
     #[test]
+    fn chrome_159_preset_applies_the_complete_chromium_bundle() {
+        let preset = chrome_159();
+        assert_eq!(preset.tls_profile.name, "Chrome 159");
+        assert!(preset.tls_profile.grease.signature_algorithms);
+        let quic_tls = preset.quic_tls_profile.as_ref().unwrap();
+        assert_eq!(quic_tls.name, "Chrome 159 QUIC");
+        assert!(!quic_tls.grease.signature_algorithms);
+        assert_eq!(quic_tls.signature_algorithms.last(), Some(&0x0201));
+        assert!(!quic_tls.signature_algorithms.contains(&0x0904));
+        assert_eq!(
+            preset.default_protocol_policy,
+            Some(ProtocolPolicy::chrome_standard())
+        );
+        assert_eq!(preset.header_order, chrome_157().header_order);
+        assert_eq!(
+            preset.tls_session_cache_partition_policy,
+            TlsSessionCachePartitionPolicy::Chromium
+        );
+        #[cfg(feature = "quic-h3")]
+        assert_eq!(preset.quic_profile, Some(lkh3::chrome_159_quic()));
+        #[cfg(not(feature = "quic-h3"))]
+        assert!(preset.quic_profile.is_none());
+        let client = crate::Client::builder().preset(preset).build();
+        assert_eq!(client.tls_profile().name, "Chrome 159");
+        assert!(client.default_headers().is_empty());
+    }
+
+    #[test]
     fn firefox_156_preset_uses_capture_profiles_without_claiming_h3() {
         let preset = firefox_156();
         assert_eq!(preset.tls_profile.name, "Firefox 156");
@@ -1013,6 +1070,7 @@ mod tests {
             chrome_156(),
             chrome_157(),
             chrome_158(),
+            chrome_159(),
             firefox_133(),
             firefox_147(),
             firefox_156(),

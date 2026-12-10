@@ -29,6 +29,7 @@ available.
 | `chrome_156` | yes | yes | yes | independent public TLS/H2/QUIC captures and completed Cloudflare H3 |
 | `chrome_157` | yes | yes | yes | public TLS/H2/QUIC captures and completed Cloudflare H3 |
 | `chrome_158` | yes | yes | yes | public TLS/H2/QUIC captures and completed Cloudflare H3 |
+| `chrome_159` | yes | yes | yes | public Cloudflare TLS/H2/QUIC/H3 and example.com TLS/H2 captures |
 
 Chrome 153.0.8010.37 was captured against public Cloudflare targets on
 2026-09-15, including decrypted H3 SETTINGS.

@@ -1176,6 +1176,21 @@ pub fn chrome_158_quic() -> QuicProfile {
     profile
 }
 
+/// Chrome 159 SETTINGS and navigation/favicon priority captured on 2026-12-09.
+/// Response edge-case policies inherit Chrome 157's model.
+pub fn chrome_159_h3() -> H3Profile {
+    chrome_157_h3()
+}
+
+/// Chrome 159 fresh QUIC transport captured against public Cloudflare.
+/// Stable values match Chrome 157; timing, loss, STOP and resumption policies
+/// inherit its existing model.
+pub fn chrome_159_quic() -> QuicProfile {
+    let mut profile = chrome_157_quic();
+    profile.h3 = chrome_159_h3();
+    profile
+}
+
 pub fn firefox_h3() -> H3Profile {
     H3Profile {
         settings: vec![

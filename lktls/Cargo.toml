@@ -1,6 +1,6 @@
 [package]
 name = "lktls"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Sans-I/O TLS fingerprint protocol engine for lkrequest"
 license.workspace = true

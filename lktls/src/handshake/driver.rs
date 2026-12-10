@@ -626,6 +626,9 @@ impl HandshakeDriver {
             psk_ticket,
         )?;
         let ch_msg = hello.offer.bytes();
+        if let Some(mirror) = &compiled.mirror {
+            mirror.verify_handshake(ch_msg)?;
+        }
         if let Some(observer) = &self.config.trust_anchor_observer {
             let ids = hello
                 .offer
@@ -637,7 +640,20 @@ impl HandshakeDriver {
         if let Some(callback) = &self.config.client_hello_callback {
             callback(ch_msg);
         }
-        let record = self.writer.write_record(content_type::HANDSHAKE, ch_msg)?;
+        let record = if let Some(mirror) = &self.config.profile.client_hello_mirror {
+            if mirror.mirror_initial_records {
+                let capture = compiled.mirror.as_ref().ok_or_else(|| {
+                    TlsError::InvalidProfile("missing compiled strict mirror".into())
+                })?;
+                let records = capture.wire().frame(ch_msg)?;
+                self.writer.mark_post_initial();
+                records
+            } else {
+                self.writer.write_record(content_type::HANDSHAKE, ch_msg)?
+            }
+        } else {
+            self.writer.write_record(content_type::HANDSHAKE, ch_msg)?
+        };
         self.state = DriverState::WaitServerHello {
             initial: super::initial::ClientStart {
                 compiled,

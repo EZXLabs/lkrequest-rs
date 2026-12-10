@@ -14,6 +14,7 @@
 //! | [`chrome_156`] | **Verified (capture)** | public Cloudflare and example.com Wireshark captures | `fingerprint_regression.rs` |
 //! | [`chrome_157`] | **Verified (capture)** | public Cloudflare and example.com Wireshark captures | `fingerprint_regression.rs` |
 //! | [`chrome_158`] | **Verified (capture)** | public Cloudflare Wireshark capture | `fingerprint_regression.rs` |
+//! | [`chrome_159`] | **Verified (capture)** | public Cloudflare and example.com Wireshark captures | `fingerprint_regression.rs` |
 //! | [`firefox_147`] | **Verified** | `tlsleak/firefox147.0.3_tlsleak.json` | `e2e_firefox_fingerprint.rs` |
 //! | [`firefox_156`] | **Verified (capture)** | public Cloudflare Wireshark capture | `fingerprint_regression.rs` |
 //! | [`safari_26`] | **Verified** | `tlsleak/safari26.2_tlsleak.json` | `e2e_safari_fingerprint.rs` |
@@ -343,6 +344,27 @@ pub fn chrome_158() -> TlsProfile {
 /// Classic signatures omit TCP's ML-DSA and ordinary TLS GREASE slots.
 pub fn chrome_158_quic() -> TlsProfile {
     let mut profile = chromium_quic_profile(chrome_158(), "Chrome 158 QUIC");
+    profile.grease = GreaseConfig::default();
+    profile.randomization = Some(RandomizationConfig {
+        shuffle_extensions: true,
+    });
+    profile
+        .signature_algorithms
+        .retain(|algorithm| !matches!(*algorithm, 0x0904..=0x0906));
+    profile
+}
+
+/// Chrome 159.0.8154.59 TCP profile captured on Windows on 2026-12-09.
+/// Stable TLS fields and the 28 trust-anchor IDs match Chrome 157.
+pub fn chrome_159() -> TlsProfile {
+    let json_str = include_str!("../../profiles/chrome_159.json");
+    serde_json::from_str(json_str).expect("built-in chrome_159 profile should be valid")
+}
+
+/// Chrome 159 QUIC ClientHello captured against public Cloudflare.
+/// QUIC retains the classic nine signatures without TCP's ML-DSA or TLS GREASE.
+pub fn chrome_159_quic() -> TlsProfile {
+    let mut profile = chromium_quic_profile(chrome_159(), "Chrome 159 QUIC");
     profile.grease = GreaseConfig::default();
     profile.randomization = Some(RandomizationConfig {
         shuffle_extensions: true,

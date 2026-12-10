@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-4c1.svg">
+  <img alt="Version 0.3.1" src="https://img.shields.io/badge/version-0.3.1-4c1.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2021%2B-orange.svg">
   <img alt="TLS" src="https://img.shields.io/badge/TLS-byte--level-blue.svg">
   <img alt="HTTP/3" src="https://img.shields.io/badge/HTTP%2F3-optional-5c2d91.svg">
@@ -42,7 +42,7 @@
 
 ## 项目状态
 
-- 当前工作区发布版本：**0.3.0**。
+- 当前工作区发布版本：**0.3.1**。
 - **0.3.0 升级提示：** 从 Cargo 配置中移除旧 H2 后端 feature；需要连接关闭重发或 H2-to-H1 回退时显式开启。请求执行新增可选的 HTTP/建链次数上限和诊断，详见[迁移说明](CHANGELOG.md#upgrade-from-025)。
 - **0.2.3 Rust 升级提示：** 代理配置与 H3/QUIC profile 的构造方式有源码级不兼容变化；从 0.2.2 升级前请阅读[迁移说明](CHANGELOG.md#upgrade-from-022)。
 - API 已可使用，但在 1.0 前仍可能演进。
@@ -155,7 +155,7 @@ cargo run -p lkrequest --features quic-h3 --example h3_session_resumption
 
 | 浏览器家族 | 预设 | TLS / H2 | QUIC / H3 |
 |---|---|---|---|
-| Chrome | `chrome_131`、`chrome_144`–`chrome_158` | 支持 | 需要 `quic-h3` |
+| Chrome | `chrome_131`、`chrome_144`–`chrome_159` | 支持 | 需要 `quic-h3` |
 | Firefox | `firefox_133`、`firefox_147`、`firefox_156` | 支持 | 未提供 |
 | Safari | `safari_18`、`safari_26` | 支持 | 未提供 |
 
@@ -169,6 +169,7 @@ preset 增加 QUIC/H3 指纹。各协议层的证据见[支持与验证矩阵](d
 | `chrome_156` | Chrome 156.0.8078.48，Windows | 公网被动抓包验证 TLS/H2/QUIC/H3 并返回 200；传输及响应边界行为继承 Chrome 155 |
 | `chrome_157` | Chrome 157.0.8103.39，Windows | 公网抓包验证 TLS/H2/QUIC/H3 并返回 200；trust-anchor ID 保留排序，其他行为策略继承 156 |
 | `chrome_158` | Chrome 158.0.8127.37，Windows | 公网抓包验证 TLS/H2/QUIC/H3 并返回 200；稳定字段与 157 一致，行为边界策略继承 157 |
+| `chrome_159` | Chrome 159.0.8154.59，Windows | 公网抓包验证 TLS/H2/QUIC/H3 并返回 200，导航稳定字段与 157 一致 |
 | `firefox_156` | Firefox 156.0.1，Windows | TLS/H2 已抓包；完整 preset 实测 H2 返回 HTTP 200；未提供 QUIC/H3 preset |
 
 为保证可复现性，建议明确指定版本：

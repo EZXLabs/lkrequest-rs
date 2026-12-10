@@ -39,6 +39,7 @@ pub(crate) fn parse_preset_name(name: &str) -> Result<PresetKind, FfiError> {
         "chrome_156" => Ok(PresetKind::Chrome156),
         "chrome_157" => Ok(PresetKind::Chrome157),
         "chrome_158" => Ok(PresetKind::Chrome158),
+        "chrome_159" => Ok(PresetKind::Chrome159),
         "firefox_133" => Ok(PresetKind::Firefox133),
         "firefox_147" => Ok(PresetKind::Firefox147),
         "firefox_156" => Ok(PresetKind::Firefox156),
@@ -66,6 +67,7 @@ pub(crate) fn preset_bundle(preset: PresetKind) -> lkrequest::preset::ClientPres
         PresetKind::Chrome156 => lkrequest::preset::chrome_156(),
         PresetKind::Chrome157 => lkrequest::preset::chrome_157(),
         PresetKind::Chrome158 => lkrequest::preset::chrome_158(),
+        PresetKind::Chrome159 => lkrequest::preset::chrome_159(),
         PresetKind::Firefox133 => lkrequest::preset::firefox_133(),
         PresetKind::Firefox147 => lkrequest::preset::firefox_147(),
         PresetKind::Firefox156 => lkrequest::preset::firefox_156(),
@@ -690,7 +692,8 @@ pub extern "C" fn lk_client_builder_set_h2_preset(
     })
 }
 
-/// Load a serialized native TlsProfile JSON object.
+/// Load an editable TlsProfile JSON object, such as the `profile` field from
+/// lk_tls_profile_extract_json.
 /// The input is copied; strict ClientHello mirror
 /// templates are rejected. NULL / 0 clears the override. The custom TLS profile
 /// overrides the preset's TLS profile regardless of setter order; other preset

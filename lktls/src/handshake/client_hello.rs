@@ -423,6 +423,9 @@ impl<'a> ClientHelloBuilder<'a> {
     /// The padding calculation uses `body_len + psk_extra_len` so that the
     /// final ClientHello (after PSK is appended) matches the target size.
     pub fn build_with_psk_hint(&self, psk_extra_len: usize) -> Result<ClientHelloOutput> {
+        if self.profile.client_hello_mirror.is_some() {
+            return self.build_internal(None, psk_extra_len);
+        }
         if let Some(ref ech_config_raw) = self.ech_config_list {
             self.build_with_real_ech(ech_config_raw.clone(), psk_extra_len)
         } else {
@@ -435,6 +438,77 @@ impl<'a> ClientHelloBuilder<'a> {
         existing_key_pairs: Option<&[EphemeralKeyPair]>,
         psk_extra_len: usize,
     ) -> Result<ClientHelloOutput> {
+        if let Some(mirror) = &self.profile.client_hello_mirror {
+            if existing_key_pairs.is_some()
+                || psk_extra_len != 0
+                || self.ech_config_list.is_some()
+                || self.session_ticket_data.is_some()
+                || self.early_data
+                || self.cookie.is_some()
+                || self.random.is_some()
+                || self.session_id.is_some()
+                || self.quic_transport_parameters.is_some()
+                || self.psk_offer.is_some()
+                || (self.omit_alps && self.profile.alps_protocols.is_some())
+            {
+                return Err(TlsError::InvalidProfile(
+                    "strict mirror: runtime state would rewrite the captured ClientHello".into(),
+                ));
+            }
+            let local;
+            let plan = if let Some(plan) = self.compiled.and_then(|config| config.mirror.as_deref())
+            {
+                plan
+            } else {
+                local = mirror.compile(self.profile)?;
+                &local
+            };
+            plan.validate_hostname(&self.hostname)?;
+            let wire = plan.wire();
+            let key_shares = self.generate_key_pairs()?;
+            let mut message = wire.handshake.clone();
+            #[cfg(test)]
+            copied(CopySite::MirrorHandshake, wire.handshake.len());
+            for share in plan.key_shares() {
+                if crate::handshake::client_hello_wire::is_grease(share.group) {
+                    continue;
+                }
+                let key = key_shares
+                    .iter()
+                    .find(|key| key.group.code_point() == share.group)
+                    .ok_or_else(|| {
+                        TlsError::InvalidProfile("strict mirror: missing generated key pair".into())
+                    })?;
+                if key.public_key.len() != share.key_exchange.len() {
+                    return Err(TlsError::InvalidProfile(format!(
+                        "strict mirror key_share 0x{:04x}: public key length changed",
+                        share.group
+                    )));
+                }
+                message[share.key_exchange.clone()].copy_from_slice(&key.public_key);
+                #[cfg(test)]
+                copied(CopySite::MirrorKeyPatch, key.public_key.len());
+            }
+            plan.verify_handshake(&message)?;
+            return Ok(ClientHelloOutput {
+                ech_grease_extension: wire
+                    .extensions
+                    .iter()
+                    .find(|e| e.extension_type == 0xfe0d)
+                    .map(|e| message[e.payload.start - 4..e.payload.end].to_vec()),
+                message,
+                key_shares,
+                inner_hello: None,
+                encoded_inner_hello: None,
+                ech_offered: false,
+                ech_retry_state: None,
+                grease_values: self.grease_values.clone().unwrap_or_default(),
+                shuffled_extensions: ExtensionOrder {
+                    indices: (0..self.profile.extensions.len()).collect(),
+                    frozen: Arc::default(),
+                },
+            });
+        }
         self.validate_profile()?;
 
         // Use provided GREASE values (for HRR retries) or generate fresh ones.
@@ -3026,9 +3100,8 @@ mod tests {
     fn build_test_ech_config_list_with_keypair(aead_id: u16) -> Vec<u8> {
         use hpke::kem::X25519HkdfSha256;
         use hpke::{Kem, Serializable};
-        use rand_core::TryRngCore;
 
-        let (_sk, pk) = X25519HkdfSha256::gen_keypair(&mut rand_core::OsRng.unwrap_err());
+        let (_sk, pk) = X25519HkdfSha256::gen_keypair();
         let pk_bytes = pk.to_bytes();
 
         let mut contents = Vec::new();
@@ -3064,9 +3137,8 @@ mod tests {
     fn build_test_ech_config_list_and_sk(aead_id: u16) -> (Vec<u8>, Vec<u8>) {
         use hpke::kem::X25519HkdfSha256;
         use hpke::{Kem, Serializable};
-        use rand_core::TryRngCore;
 
-        let (sk, pk) = X25519HkdfSha256::gen_keypair(&mut rand_core::OsRng.unwrap_err());
+        let (sk, pk) = X25519HkdfSha256::gen_keypair();
         let pk_bytes = pk.to_bytes();
         let sk_bytes = sk.to_bytes().to_vec();
 

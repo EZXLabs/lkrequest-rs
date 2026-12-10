@@ -85,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Client` 保存可共享的指纹和连接配置；`Session` 保存 Cookie、连接池、代理和协议发现状态；`RequestBuilder` 保存单次请求选项。
 
-以上示例显式选择 Chrome 157；0.3.0 新增的 Chrome 158 可通过 `preset::chrome_158()` 显式选择。未指定 preset 的默认客户端仍使用 Chrome 155。Chrome 完整 preset 在启用 `quic-h3` 时附带 QUIC/H3 配置。
+以上示例显式选择 Chrome 157。0.3.1 新增 Chrome 159，可通过 `preset::chrome_159()` 选择。未指定 preset 的默认客户端仍使用 Chrome 155。Chrome 完整 preset 在启用 `quic-h3` 时附带 QUIC/H3 配置。
 
 Firefox 156 使用 `preset::firefox_156()`，Safari 26.2 使用 `preset::safari_26()`；两者提供 TLS/H2，不提供 QUIC/H3。
 浏览器版本列表、请求头配置和验证边界见[选择浏览器 preset](guides/choosing-a-preset.md)。

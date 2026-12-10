@@ -123,6 +123,37 @@ int main(void) {
     }
     lk_client_builder_free(profile_builder);
 
+    if (!lk_feature_supported("tls-profile-extraction") ||
+        !lk_feature_supported("tls-profile-json")) {
+        fprintf(stderr, "editable TLS profile capabilities missing\n");
+        return 1;
+    }
+    /* A complete TLS ClientHello with one cipher and no extensions. */
+    const uint8_t hello[47] = {
+        [0] = 1, [3] = 43, [4] = 3, [5] = 3,
+        [40] = 2, [41] = 0x13, [42] = 1, [43] = 1
+    };
+    size_t extraction_len = 0;
+    if (lk_tls_profile_extract_json("c-capture", 9, hello, sizeof(hello),
+                                   NULL, 0, &extraction_len, &error) != LK_OK) {
+        fprintf(stderr, "TLS extraction size query failed\n");
+        return 1;
+    }
+    char* extraction = malloc(extraction_len + 1);
+    if (extraction == NULL) {
+        return 1;
+    }
+    if (lk_tls_profile_extract_json("c-capture", 9, hello, sizeof(hello),
+                                   extraction, extraction_len + 1,
+                                   &extraction_len, &error) != LK_OK ||
+        extraction[extraction_len] != '\0' ||
+        strstr(extraction, "\"observed\"") == NULL ||
+        strstr(extraction, "\"requires_review\"") == NULL) {
+        fprintf(stderr, "TLS extraction JSON ABI failed\n");
+        free(extraction);
+        return 1;
+    }
+    free(extraction);
     if (lk_client_new_default(&client, &error) != LK_OK) {
         fprintf(stderr, "lk_client_new_default failed\n");
         return 1;

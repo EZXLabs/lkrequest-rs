@@ -1630,6 +1630,9 @@ impl Tls13Handshake {
         cookie: &Option<Vec<u8>>,
         replace_key_share: bool,
     ) -> Result<Vec<u8>> {
+        if self.profile.client_hello_mirror.is_some() {
+            return Err(TlsError::InvalidProfile("strict mirror: HRR continuation is not implemented; initial ClientHello verification does not cover CH2".into()));
+        }
         let random = self.client_random.ok_or_else(|| {
             TlsError::HandshakeFailure("missing client_random for HRR".to_string())
         })?;
@@ -3832,10 +3835,8 @@ mod tests {
     fn build_test_ech_config_list() -> Vec<u8> {
         use hpke::kem::X25519HkdfSha256;
         use hpke::{Kem, Serializable};
-        use rand_core::TryRngCore;
 
-        let (_secret_key, public_key) =
-            X25519HkdfSha256::gen_keypair(&mut rand_core::OsRng.unwrap_err());
+        let (_secret_key, public_key) = X25519HkdfSha256::gen_keypair();
         let public_key = public_key.to_bytes();
         let mut contents = Vec::new();
         contents.push(42);

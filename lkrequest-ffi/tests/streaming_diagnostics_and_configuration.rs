@@ -226,10 +226,10 @@ fn full_preset_file_and_explicit_component_precedence() {
     );
     assert_eq!(builder_fingerprint(builder)["tls"]["name"], "Firefox 156");
     assert_eq!(
-        lk_client_builder_set_preset(builder, c"chrome_157".as_ptr()),
+        lk_client_builder_set_preset(builder, c"chrome_159".as_ptr()),
         lk_status_t::LK_OK
     );
-    assert_eq!(builder_fingerprint(builder)["tls"]["name"], "Chrome 157");
+    assert_eq!(builder_fingerprint(builder)["tls"]["name"], "Chrome 159");
     lk_client_builder_free(builder);
     std::fs::remove_file(path).unwrap();
 }

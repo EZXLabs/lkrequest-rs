@@ -150,15 +150,17 @@ pub(super) fn capability_issues(
                     _ => {}
                 }
             }
-            if matches!(
-                extension.extension_type,
-                ext_type::KEY_SHARE
-                    | ext_type::PRE_SHARED_KEY
-                    | ext_type::PSK_KEY_EXCHANGE_MODES
-                    | ext_type::EARLY_DATA
-                    | ext_type::ENCRYPTED_CLIENT_HELLO
-                    | ext_type::QUIC_TRANSPORT_PARAMETERS
-            ) {
+            if profile.client_hello_mirror.is_none()
+                && matches!(
+                    extension.extension_type,
+                    ext_type::KEY_SHARE
+                        | ext_type::PRE_SHARED_KEY
+                        | ext_type::PSK_KEY_EXCHANGE_MODES
+                        | ext_type::EARLY_DATA
+                        | ext_type::ENCRYPTED_CLIENT_HELLO
+                        | ext_type::QUIC_TRANSPORT_PARAMETERS
+                )
+            {
                 extension_issues.push(extension.extension_type);
             }
         }

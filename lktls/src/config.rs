@@ -198,7 +198,7 @@ impl ClientConfigTemplate {
 
     /// Prepare a TAI recovery attempt. A unique generated TAI source shares this
     /// template, including raw ALPN/ALPS. `profile()` remains the base profile;
-    /// requested IDs live in the returned overrides. Raw TAI profiles
+    /// requested IDs live in the returned overrides. Raw TAI and strict mirrors
     /// preserve the legacy profile replacement behavior.
     /// The caller owns session invalidation and attempt-specific observers.
     pub fn trust_anchor_recovery(
@@ -242,6 +242,7 @@ pub struct CompiledClientConfig {
     pub(crate) options: CompileOptions,
     decoded: BTreeMap<String, Arc<[u8]>>,
     pub(crate) encoding: Arc<encoding::EncodingPlan>,
+    pub(crate) mirror: Option<Arc<crate::handshake::mirror::CompiledMirror>>,
     metadata: metadata::ExtensionMetadata,
     issues: Vec<CapabilityIssue>,
     pub(crate) trust_generation: [u8; 32],
@@ -254,15 +255,29 @@ impl CompiledClientConfig {
         options: CompileOptions,
     ) -> Result<Arc<Self>, CompileError> {
         let profile = profile.into();
+        if transport == Transport::Quic && profile.client_hello_mirror.is_some() {
+            return Err(CompileError::Invalid(
+                "strict mirror: TCP ClientHello captures cannot be used for QUIC".into(),
+            ));
+        }
         let hello_profile = hello_profile(&profile, transport);
+        let mirror = profile
+            .client_hello_mirror
+            .as_ref()
+            .map(|mirror| mirror.compile(&profile))
+            .transpose()
+            .map_err(|error| CompileError::Invalid(error.to_string()))?
+            .map(Arc::new);
         if hello_profile.tls_min_version.as_u16() > hello_profile.tls_max_version.as_u16() {
             return Err(CompileError::Invalid(
                 "minimum TLS version exceeds maximum".into(),
             ));
         }
-        ClientHelloBuilder::new(&hello_profile, "")
-            .validate_static_profile()
-            .map_err(|error| CompileError::Invalid(error.to_string()))?;
+        if profile.client_hello_mirror.is_none() {
+            ClientHelloBuilder::new(&hello_profile, "")
+                .validate_static_profile()
+                .map_err(|error| CompileError::Invalid(error.to_string()))?;
+        }
         let mut decoded = BTreeMap::new();
         for extension in &hello_profile.extensions {
             let values: &[String] = match &extension.source {
@@ -300,7 +315,8 @@ impl CompiledClientConfig {
             options.custom_ca_anchors.as_deref().map(Vec::as_slice),
         );
         let encoding = Arc::new(encoding::EncodingPlan::compile(&hello_profile, &decoded)?);
-        let metadata = metadata::ExtensionMetadata::compile(&hello_profile, &decoded);
+        let metadata =
+            metadata::ExtensionMetadata::compile(&hello_profile, &decoded, mirror.as_deref());
         Ok(Arc::new(Self {
             profile,
             hello_profile,
@@ -308,6 +324,7 @@ impl CompiledClientConfig {
             options,
             decoded,
             encoding,
+            mirror,
             metadata,
             issues,
             trust_generation,
@@ -334,8 +351,10 @@ impl CompiledClientConfig {
 
     /// Membership in the actual first ALPN offer, including opaque raw names.
     pub(crate) fn offers_alpn(&self, protocol: &[u8], overlay: Option<&ConnectionOverlay>) -> bool {
-        if let Some(overlay) = overlay {
-            return overlay.offers_alpn(protocol);
+        if self.profile.client_hello_mirror.is_none() {
+            if let Some(overlay) = overlay {
+                return overlay.offers_alpn(protocol);
+            }
         }
         self.metadata
             .alpn_offer
@@ -368,6 +387,14 @@ impl CompiledClientConfig {
         inputs: &ConnectionInputs,
         overlay: Option<&ConnectionOverlay>,
     ) -> Result<(), TlsError> {
+        if let Some(mirror) = &self.mirror {
+            if self.profile.alps_protocols.is_some() && inputs.alps_payload.is_none() {
+                return Err(TlsError::InvalidProfile(
+                    "strict mirror: ALPS runtime settings are required".into(),
+                ));
+            }
+            mirror.validate_hostname(&inputs.hostname)?;
+        }
         let Some(required) = inputs.required_alpn.as_ref() else {
             return Ok(());
         };

@@ -217,3 +217,10 @@ std::fs::write("preset-v2.json", document.to_json_string()?)?;
 legacy policy text as metadata and runs the standard v2 validation. It never
 infers policies from the name or Debug output. Existing precision loss in a
 legacy JSON producer cannot be recovered by migration.
+
+## Start from a captured ClientHello
+
+Use the [TLS capture workflows](tls-capture-workflows.md) to extract an
+editable native profile with observations and review notes, or prepare a
+strict initial ClientHello mirror. Connection-specific mirror templates
+are kept outside ordinary reusable preset bundles.

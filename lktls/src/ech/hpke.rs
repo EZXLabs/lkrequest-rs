@@ -154,20 +154,13 @@ fn setup_aes128gcm(ech_config: &EchConfig, info: &[u8]) -> Result<EchHpkeSetupRe
     use ::hpke::kdf::HkdfSha256;
     use ::hpke::kem::X25519HkdfSha256;
     use ::hpke::{Deserializable, Kem, OpModeS, Serializable};
-    use rand_core::TryRngCore;
 
     let pk = <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&ech_config.public_key)
         .map_err(|e| TlsError::CryptoError(format!("invalid ECH public key: {e}")))?;
 
-    let mut rng = rand_core::OsRng.unwrap_err();
-
-    let (enc_key, sender_ctx) = ::hpke::setup_sender::<AesGcm128, HkdfSha256, X25519HkdfSha256, _>(
-        &OpModeS::Base,
-        &pk,
-        info,
-        &mut rng,
-    )
-    .map_err(|e| TlsError::CryptoError(format!("HPKE setup_sender failed: {e}")))?;
+    let (enc_key, sender_ctx) =
+        ::hpke::setup_sender::<AesGcm128, HkdfSha256, X25519HkdfSha256>(&OpModeS::Base, &pk, info)
+            .map_err(|e| TlsError::CryptoError(format!("HPKE setup_sender failed: {e}")))?;
 
     let enc = enc_key.to_bytes().to_vec();
 
@@ -202,19 +195,15 @@ fn setup_chacha20poly1305(ech_config: &EchConfig, info: &[u8]) -> Result<EchHpke
     use ::hpke::kdf::HkdfSha256;
     use ::hpke::kem::X25519HkdfSha256;
     use ::hpke::{Deserializable, Kem, OpModeS, Serializable};
-    use rand_core::TryRngCore;
 
     let pk = <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&ech_config.public_key)
         .map_err(|e| TlsError::CryptoError(format!("invalid ECH public key: {e}")))?;
-
-    let mut rng = rand_core::OsRng.unwrap_err();
 
     let (enc_key, sender_ctx) = ::hpke::setup_sender::<
         ChaCha20Poly1305,
         HkdfSha256,
         X25519HkdfSha256,
-        _,
-    >(&OpModeS::Base, &pk, info, &mut rng)
+    >(&OpModeS::Base, &pk, info)
     .map_err(|e| TlsError::CryptoError(format!("HPKE setup_sender failed: {e}")))?;
 
     let enc = enc_key.to_bytes().to_vec();
@@ -241,8 +230,7 @@ mod tests {
         use ::hpke::kem::X25519HkdfSha256;
         use ::hpke::{Kem, Serializable};
 
-        use rand_core::TryRngCore;
-        let (sk, pk) = X25519HkdfSha256::gen_keypair(&mut rand_core::OsRng.unwrap_err());
+        let (sk, pk) = X25519HkdfSha256::gen_keypair();
         (sk.to_bytes().to_vec(), pk.to_bytes().to_vec())
     }
 

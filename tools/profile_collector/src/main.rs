@@ -7,13 +7,17 @@
 //!
 //! ## ECH Support
 //!
-//! Automatically detects ECH GREASE extensions (0xFE0D, type=outer) and:
+//! ECH outer payloads provide observations and inferred profile defaults:
 //! - Extracts `kdf_id`, `aead_id`, `enc_length` from the wire format
 //! - Infers `payload_length_min` / `payload_length_max` from the observed
 //!   payload length using BoringSSL's formula (`32 * k + 16`)
 //! - Auto-populates `ech_outer_extensions` with the BoringSSL default list
 //!   `[51, 10, 13, 5, 18, 16, 45, 27, 17613]` (cannot be passively captured
 //!   since the inner ClientHello is encrypted)
+//!
+//! These are hypotheses, reported in `extraction_notes`; outer bytes alone
+//! cannot distinguish real ECH from GREASE. Strict mirroring uses lkprofile's
+//! separate `mirror_tls_client_hello` API and requires explicit GREASE context.
 //!
 //! ## Usage
 //!
@@ -48,10 +52,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use h3::qpack::{decode_stateless, encode_stateless, HeaderField};
 use lkprofile::{
     collect_quic_fingerprint, extract_alpn_protocols, extract_compress_cert_algorithms,
-    extract_delegated_credentials, extract_ec_point_formats, extract_key_share_curves,
-    extract_record_size_limit, extract_signature_algorithms, extract_supported_groups,
-    extract_supported_versions, is_grease_value, parse_client_hello, H3FingerprintInput,
-    ParsedClientHello, QuicFingerprintCollection, QuicFingerprintInput,
+    extract_key_share_curves, extract_record_size_limit, extract_signature_algorithms,
+    extract_supported_groups, extract_supported_versions, is_grease_value, parse_client_hello,
+    H3FingerprintInput, ParsedClientHello, QuicFingerprintCollection, QuicFingerprintInput,
     QuicPacketizationFingerprint,
 };
 use lktls::crypto::aead::{Aead, AeadAlgorithm};
@@ -329,6 +332,8 @@ enum ChromePresetVersion {
     Chrome157,
     #[value(name = "chrome_158")]
     Chrome158,
+    #[value(name = "chrome_159")]
+    Chrome159,
 }
 
 struct CaptureChromeOptions {
@@ -370,6 +375,9 @@ struct OutputProfile {
     delegated_credentials: Option<OutputDelegatedCredentialConfig>,
     session_id_length: u8,
     alpn_protocols: Vec<String>,
+
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    extraction_notes: Vec<lkprofile::ProfileExtractionNote>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     ech: Option<OutputEchConfig>,
@@ -692,42 +700,6 @@ fn sig_alg_name(alg: u16) -> &'static str {
     }
 }
 
-/// Extract ECH GREASE config parameters from the ECH extension data.
-///
-/// ECH outer extension format:
-///   client_hello_type(1) | kdf_id(2) | aead_id(2) | config_id(1) | enc_len(2) | enc(...) | payload_len(2) | payload(...)
-///
-/// Only processes `type == 0x00` (outer) payloads. Infers `payload_length_min`
-/// and `payload_length_max` from the observed payload length using BoringSSL's
-/// formula: `payload_len = 32 * rand_in(min/32, max/32) + aead_tag(16)`.
-fn extract_ech_grease_config(data: &[u8]) -> Option<OutputEchConfig> {
-    if data.len() < 8 || data[0] != 0x00 {
-        return None;
-    }
-
-    let kdf_id = u16::from_be_bytes([data[1], data[2]]);
-    let aead_id = u16::from_be_bytes([data[3], data[4]]);
-    // data[5] = config_id (random per connection, skip)
-    let enc_len = u16::from_be_bytes([data[6], data[7]]);
-
-    let payload_offset = 8 + enc_len as usize;
-    let (pl_min, pl_max) = if payload_offset + 2 <= data.len() {
-        let payload_len = u16::from_be_bytes([data[payload_offset], data[payload_offset + 1]]);
-        infer_ech_payload_range(payload_len)
-    } else {
-        (None, None)
-    };
-
-    Some(OutputEchConfig {
-        ech_type: "grease".to_string(),
-        kdf_id: Some(kdf_id),
-        aead_id: Some(aead_id),
-        enc_length: Some(enc_len),
-        payload_length_min: pl_min,
-        payload_length_max: pl_max,
-    })
-}
-
 /// Infer ECH GREASE payload range from a single observed `payload_len`.
 ///
 /// BoringSSL: `payload_len = 32 * random_in(min/32, max/32) + 16`.
@@ -749,186 +721,10 @@ fn infer_ech_payload_range(payload_len: u16) -> (Option<u16>, Option<u16>) {
 }
 
 fn build_profile(name: &str, ch: &ParsedClientHello) -> OutputProfile {
-    let mut supported_groups = Vec::new();
-    let mut signature_algorithms = Vec::new();
-    let mut ec_point_formats = vec![0x00u8];
-    let mut alpn_protocols = Vec::new();
-    let mut key_share_curves = Vec::new();
-    let mut supported_versions = Vec::new();
-    let mut compress_cert_algorithms = None;
-    let mut record_size_limit = None;
-    let mut delegated_credentials = None;
-    let mut alps_protocols = None;
-    let mut has_padding = false;
-    let mut has_ech = false;
-    let mut ech_data: Option<Vec<u8>> = None;
-
-    let has_grease_cs = ch.cipher_suites.iter().any(|s| is_grease_value(*s));
-    let mut has_grease_ext = false;
-    let mut has_grease_groups = false;
-    let mut has_grease_versions = false;
-    let mut has_grease_key_share = false;
-
-    for ext in &ch.extensions {
-        if is_grease_value(ext.extension_type) {
-            has_grease_ext = true;
-            continue;
-        }
-        match ext.extension_type {
-            0x000a => {
-                supported_groups = extract_supported_groups(&ext.data);
-                has_grease_groups = supported_groups.iter().any(|g| is_grease_value(*g));
-                supported_groups.retain(|g| !is_grease_value(*g));
-            }
-            0x000b => ec_point_formats = extract_ec_point_formats(&ext.data),
-            0x000d => signature_algorithms = extract_signature_algorithms(&ext.data),
-            0x0010 => alpn_protocols = extract_alpn_protocols(&ext.data),
-            0x0015 => has_padding = true,
-            0x001b => compress_cert_algorithms = Some(extract_compress_cert_algorithms(&ext.data)),
-            0x001c => record_size_limit = extract_record_size_limit(&ext.data),
-            0x0022 => {
-                delegated_credentials = extract_delegated_credentials(&ext.data).map(|dc| {
-                    OutputDelegatedCredentialConfig {
-                        signature_algorithms: dc.signature_algorithms,
-                    }
-                });
-            }
-            0x002b => {
-                supported_versions = extract_supported_versions(&ext.data);
-                has_grease_versions = supported_versions.iter().any(|v| is_grease_value(*v));
-            }
-            0x0033 => {
-                key_share_curves = extract_key_share_curves(&ext.data);
-                has_grease_key_share = key_share_curves.iter().any(|c| is_grease_value(*c));
-                key_share_curves.retain(|c| !is_grease_value(*c));
-            }
-            0x4469 | 0x44cd => alps_protocols = Some(extract_alpn_protocols(&ext.data)),
-            0xfe0d => {
-                has_ech = true;
-                ech_data = Some(ext.data.clone());
-            }
-            _ => {}
-        }
-    }
-
-    let (tls_min, tls_max) = if !supported_versions.is_empty() {
-        let real_versions: Vec<u16> = supported_versions
-            .iter()
-            .filter(|v| !is_grease_value(**v))
-            .copied()
-            .collect();
-        let min_v = real_versions.iter().min().copied().unwrap_or(0x0303);
-        let max_v = real_versions.iter().max().copied().unwrap_or(0x0303);
-        (
-            tls_version_string(min_v).to_string(),
-            tls_version_string(max_v).to_string(),
-        )
-    } else {
-        (
-            tls_version_string(ch.protocol_version).to_string(),
-            tls_version_string(ch.protocol_version).to_string(),
-        )
-    };
-
-    let extension_specs: Vec<OutputExtensionSpec> = ch
-        .extensions
-        .iter()
-        .map(|e| {
-            if is_grease_value(e.extension_type) {
-                OutputExtensionSpec {
-                    extension_type: e.extension_type,
-                    source: Some(OutputExtensionSource::Grease),
-                }
-            } else {
-                let source = match e.extension_type {
-                    // Well-known extensions that lktls auto-generates at runtime
-                    0x0000 | 0x0005 | 0x000a | 0x000b | 0x000d | 0x0010 | 0x0012 | 0x0015
-                    | 0x0016 | 0x0017 | 0x001b | 0x001c | 0x0022 | 0x0023 | 0x002b | 0x002d
-                    | 0x0033 | 0x0039 | 0x4469 | 0x44cd | 0xfe0d | 0xff01 => None,
-                    0xca34 => extract_trust_anchor_ids(&e.data)
-                        .map(|ids| OutputExtensionSource::TrustAnchorIds { ids, shuffle: true }),
-                    _ => {
-                        if e.data.is_empty() {
-                            None
-                        } else {
-                            Some(OutputExtensionSource::RawBytes {
-                                data: hex::encode(&e.data),
-                            })
-                        }
-                    }
-                };
-                OutputExtensionSpec {
-                    extension_type: e.extension_type,
-                    source,
-                }
-            }
-        })
-        .collect();
-
-    let cipher_suites: Vec<u16> = ch
-        .cipher_suites
-        .iter()
-        .filter(|s| !is_grease_value(**s))
-        .copied()
-        .collect();
-
-    let padding = if has_padding {
-        // RFC 7685: padding extension present → assume Chrome-style block alignment.
-        // Modern browsers (Chrome 144+, Firefox 147+, Safari 26+) no longer use padding.
-        OutputPaddingStrategy::BlockAlign {
-            min_length: 256,
-            block_size: 512,
-        }
-    } else {
-        OutputPaddingStrategy::None
-    };
-
-    let ech_config = if has_ech {
-        extract_ech_grease_config(ech_data.as_deref().unwrap_or(&[]))
-    } else {
-        None
-    };
-
-    // Auto-populate ech_outer_extensions with the BoringSSL default list when
-    // ECH is detected.  This list cannot be passively captured (the inner CH
-    // is encrypted) but is stable across Chrome versions.
-    let ech_outer_extensions = if ech_config.is_some() {
-        Some(vec![51, 10, 13, 5, 18, 16, 45, 27, 17613])
-    } else {
-        None
-    };
-
-    OutputProfile {
-        name: name.to_string(),
-        tls_min_version: tls_min,
-        tls_max_version: tls_max,
-        cipher_suites,
-        extensions: extension_specs,
-        supported_groups,
-        signature_algorithms,
-        ec_point_formats,
-        compression_methods: ch.compression_methods.clone(),
-        grease: OutputGreaseConfig {
-            cipher_suite: has_grease_cs,
-            extensions: has_grease_ext,
-            supported_groups: has_grease_groups,
-            supported_versions: has_grease_versions,
-            signature_algorithms: false,
-            key_share: has_grease_key_share,
-        },
-        padding,
-        alps_protocols,
-        compress_cert_algorithms,
-        key_share_curves,
-        record_size_limit,
-        delegated_credentials,
-        session_id_length: ch.session_id_length,
-        alpn_protocols,
-        ech: ech_config,
-        ech_outer_extensions,
-        h2_fingerprint: None,
-        quic_fingerprint: None,
-    }
+    let extraction = lkprofile::extract_tls_profile_from_parsed(name, ch);
+    let mut output = output_profile_from_tls_profile(&extraction.profile);
+    output.extraction_notes = extraction.requires_review;
+    output
 }
 
 fn tls_version_name(version: lktls::profile::types::TlsVersion) -> String {
@@ -957,29 +753,6 @@ fn output_extension_source(
         }
         lktls::profile::types::ExtensionSource::Grease => Some(OutputExtensionSource::Grease),
     }
-}
-
-fn extract_trust_anchor_ids(data: &[u8]) -> Option<Vec<String>> {
-    if data.len() < 2 {
-        return None;
-    }
-    let declared = u16::from_be_bytes([data[0], data[1]]) as usize;
-    if declared != data.len() - 2 {
-        return None;
-    }
-
-    let mut ids = Vec::new();
-    let mut offset = 2;
-    while offset < data.len() {
-        let len = data[offset] as usize;
-        offset += 1;
-        if len == 0 || offset + len > data.len() {
-            return None;
-        }
-        ids.push(hex::encode(&data[offset..offset + len]));
-        offset += len;
-    }
-    Some(ids)
 }
 
 fn output_ech_config(ech: &lktls::profile::types::EchMode) -> OutputEchConfig {
@@ -1061,6 +834,7 @@ fn output_profile_from_tls_profile(profile: &lktls::profile::types::TlsProfile) 
         }),
         session_id_length: profile.session_id_length,
         alpn_protocols: profile.alpn_protocols.clone(),
+        extraction_notes: Vec::new(),
         ech: profile.ech.as_ref().map(output_ech_config),
         ech_outer_extensions: profile.ech_outer_extensions.clone(),
         h2_fingerprint: None,
@@ -2321,6 +2095,7 @@ fn chrome_base_tls_profile(version: ChromePresetVersion) -> lktls::profile::type
         ChromePresetVersion::Chrome156 => lktls::profile::presets::chrome_156(),
         ChromePresetVersion::Chrome157 => lktls::profile::presets::chrome_157(),
         ChromePresetVersion::Chrome158 => lktls::profile::presets::chrome_158(),
+        ChromePresetVersion::Chrome159 => lktls::profile::presets::chrome_159(),
     }
 }
 
@@ -2338,6 +2113,7 @@ fn chrome_quic_tls_profile(version: ChromePresetVersion) -> lktls::profile::type
         ChromePresetVersion::Chrome156 => return lktls::profile::presets::chrome_156_quic(),
         ChromePresetVersion::Chrome157 => return lktls::profile::presets::chrome_157_quic(),
         ChromePresetVersion::Chrome158 => return lktls::profile::presets::chrome_158_quic(),
+        ChromePresetVersion::Chrome159 => return lktls::profile::presets::chrome_159_quic(),
         _ => {}
     }
 
@@ -2422,6 +2198,7 @@ fn chrome_h2_profile(version: ChromePresetVersion) -> lkh2::profile::H2Profile {
         ChromePresetVersion::Chrome156 => lkh2::profile::chrome_156_h2(),
         ChromePresetVersion::Chrome157 => lkh2::profile::chrome_157_h2(),
         ChromePresetVersion::Chrome158 => lkh2::profile::chrome_158_h2(),
+        ChromePresetVersion::Chrome159 => lkh2::profile::chrome_159_h2(),
     }
 }
 
@@ -2437,6 +2214,7 @@ fn chrome_quic_profile(version: ChromePresetVersion) -> lkh3::QuicProfile {
         ChromePresetVersion::Chrome156 => lkh3::chrome_156_quic(),
         ChromePresetVersion::Chrome157 => lkh3::chrome_157_quic(),
         ChromePresetVersion::Chrome158 => lkh3::chrome_158_quic(),
+        ChromePresetVersion::Chrome159 => lkh3::chrome_159_quic(),
         _ => lkh3::chrome_quic(),
     }
 }
@@ -3885,7 +3663,7 @@ fn print_inspect(ch: &ParsedClientHello) {
                 let kdf = u16::from_be_bytes([ext.data[1], ext.data[2]]);
                 let aead = u16::from_be_bytes([ext.data[3], ext.data[4]]);
                 let enc_len = u16::from_be_bytes([ext.data[6], ext.data[7]]);
-                println!("        ECH type: GREASE (outer)");
+                println!("        ECH type: outer (real/GREASE requires context)");
                 println!("        KDF: 0x{kdf:04x}, AEAD: 0x{aead:04x}, enc_length: {enc_len}");
                 let payload_off = 8 + enc_len as usize;
                 if payload_off + 2 <= ext.data.len() {
@@ -4693,6 +4471,10 @@ mod tests {
         assert_eq!(profile.tls_max_version, "tls13");
         assert!(profile.h2_fingerprint.is_none());
         assert!(profile.quic_fingerprint.is_none());
+        assert!(profile
+            .extraction_notes
+            .iter()
+            .any(|note| note.field == "extensions.0x002b"));
     }
 
     #[test]

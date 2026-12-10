@@ -8,7 +8,7 @@ Compatibility covers the documented C ABI and opaque handles. Exported Rust
 handle/state types in this facade are unstable implementation details and may
 gain fields. Rust applications should use the public API of `lkrequest`.
 
-Version 0.3.0 retains C ABI version 1. Check `lk_library_version()` and
+Version 0.3.1 uses C ABI version 1. Check `lk_library_version()` and
 `lk_abi_version()` when loading a library, and use `lk_feature_supported()` for
 optional APIs. HTTP/2 is always built through `lkh2`, including when default
 Cargo features are disabled. See the [migration guide](../docs/guides/upgrading.md)
@@ -267,7 +267,7 @@ Pass a canonical preset name to `lk_client_builder_set_preset`:
 
 | Family | Names | TLS/H2 | QUIC/H3 |
 |---|---|---|---|
-| Chrome | `chrome_131`, `chrome_144` through `chrome_158` | Yes | Requires `quic-h3` |
+| Chrome | `chrome_131`, `chrome_144` through `chrome_159` | Yes | Requires `quic-h3` |
 | Firefox | `firefox_133`, `firefox_147`, `firefox_156` | Yes | Not provided |
 | Safari | `safari_18`, `safari_26` | Yes | Not provided |
 
@@ -554,3 +554,62 @@ $env:PATH='D:\Project\lkrequest\target\debug;D:\Misc\tools\cygwin\bin;' + $env:P
 - `lkrequest-ffi/cbindgen.toml`
 - `lkrequest-ffi/src/`
 - `lkrequest-ffi/tests/`
+
+## Editable TLS Profiles
+
+`lk_tls_profile_extract_json` extracts a reusable, editable TLS profile from one
+complete ClientHello handshake or complete plaintext TLS records. Reassemble TCP
+data before calling it; PCAP files are not accepted. The result contains:
+
+- `profile`: the editable TLS configuration;
+- `observed`: captured fields and ordered raw extension payloads;
+- `requires_review`: assumptions and fields requiring manual review.
+
+One capture does not establish a browser's shuffling, padding, ECH or resumption
+policy. Review these notes before reusing the profile. Trust Anchor IDs retain
+their observed order and duplicates, with `shuffle: false`. No `schema_version`
+field is added.
+
+The output buffer belongs to the caller. Query its length first, then allocate
+one extra byte for the terminating NUL. `out_json_len` is required and excludes
+the NUL. Each call independently parses its input. For example, with
+`hello` / `hello_len` holding a reassembled ClientHello:
+
+```c
+size_t json_len = 0;
+lk_error_t *error = NULL;
+if (lk_tls_profile_extract_json("captured", 8, hello, hello_len,
+                                NULL, 0, &json_len, &error) == LK_OK) {
+    char *json = malloc(json_len + 1); /* include <stdlib.h> */
+    if (json != NULL) {
+        if (lk_tls_profile_extract_json("captured", 8, hello, hello_len,
+                                       json, json_len + 1,
+                                       &json_len, &error) == LK_OK) {
+            /* Parse JSON, inspect requires_review, edit and save profile. */
+        }
+        free(json);
+    }
+}
+lk_error_free(error);
+```
+
+An undersized buffer returns `LK_ERR_RESOURCE_LIMIT_EXCEEDED`, reports the JSON
+length and writes no partial JSON. Other errors report length zero. A writable
+nonempty output buffer is cleared to an empty string on failure.
+
+Pass the serialized **`profile` object**, rather than the full extraction result,
+to `lk_client_builder_set_tls_profile_json(builder, json, json_len)`. The setter
+copies the configuration, rejects malformed profile JSON, and leaves the previous
+override intact on failure. Pass `NULL, 0` to clear it. A custom TLS profile takes
+precedence over the preset's TLS profile regardless of setter order. Other preset
+layers (HTTP/2, QUIC and headers) and explicit runtime settings such as ECH,
+resumption and randomization retain their existing behavior; extraction does not
+infer matching profiles for those layers. Profile loading checks JSON structure;
+runtime encoding and handshake capability checks still apply when connecting.
+
+Feature discovery names are `tls-profile-extraction` and `tls-profile-json`.
+Both are available in default builds.
+
+Editable extraction has no byte-for-byte reconstruction guarantee. Strict
+ClientHello mirroring is outside the scope of these interfaces.
+The editable JSON setter rejects non-null `client_hello_mirror` templates.

@@ -137,6 +137,11 @@ pub struct TlsProfile {
     /// When `None`, defaults to all resumption modes enabled.
     #[serde(default)]
     pub session_resumption: SessionResumptionConfig,
+
+    /// Initial ClientHello capture for strict upstream mirroring. This is
+    /// connection-specific and must not be used as a browser preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_hello_mirror: Option<crate::handshake::mirror::StrictClientHello>,
 }
 
 /// TLS stack style for ClientHello construction and handshake validation.

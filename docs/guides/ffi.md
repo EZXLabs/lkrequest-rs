@@ -2,7 +2,7 @@
 
 `lkrequest-ffi` 将 Client、Session、Request、Response、StreamingResponse、ProxyPool、SessionPool 和 Multipart 暴露为稳定 opaque handles。完整符号和所有权规则见 crate 根目录的 `lkrequest-ffi/README.md`。
 
-0.3.0 的 C ABI 版本仍为 `1`。使用 `lk_library_version()` 读取库版本，使用 `lk_abi_version()` 检查 ABI；新增能力通过 `lk_feature_supported()` 查询。Rust 调用方应使用 `lkrequest` 的正式 API，FFI crate 导出的内部 Handle/State Rust 结构不属于稳定字面量兼容范围。
+0.3.1 的 C ABI 版本为 `1`。使用 `lk_library_version()` 读取库版本，使用 `lk_abi_version()` 检查 ABI；新增能力通过 `lk_feature_supported()` 查询。Rust 调用方应使用 `lkrequest` 的正式 API，FFI crate 导出的内部 Handle/State Rust 结构不属于稳定字面量兼容范围。
 
 ## 构建动态库
 

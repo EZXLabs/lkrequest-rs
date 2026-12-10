@@ -17,6 +17,7 @@ mod effects;
 #[doc(hidden)]
 pub mod framing;
 mod initial;
+pub mod mirror;
 mod offer;
 pub mod server_hello;
 pub mod tls12;

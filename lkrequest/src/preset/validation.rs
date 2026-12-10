@@ -13,6 +13,7 @@ pub(super) fn validate(preset: &ClientPreset, limits: &PresetLimits) -> Result<(
         preset.quic_profile.as_ref(),
         &preset.default_protocol_policy.clone().unwrap_or_default(),
         limits,
+        false,
     )?;
     for (path, headers) in [
         ("/header_order", Some(&preset.header_order)),
@@ -52,11 +53,12 @@ pub(crate) fn validate_effective(
     quic: Option<&crate::QuicProfile>,
     policy: &crate::protocol::ProtocolPolicy,
     limits: &PresetLimits,
+    allow_mirror: bool,
 ) -> Result<(), PresetError> {
     let mut opaque = 0;
-    validate_tls(tls, "/tls_profile", &mut opaque)?;
+    validate_tls(tls, "/tls_profile", &mut opaque, allow_mirror)?;
     if let Some(profile) = quic_tls {
-        validate_tls(profile, "/quic_tls_profile", &mut opaque)?;
+        validate_tls(profile, "/quic_tls_profile", &mut opaque, allow_mirror)?;
     }
     if opaque > limits.max_opaque_bytes {
         return Err(PresetError::limit(
@@ -252,7 +254,22 @@ pub(crate) fn validate_effective(
     Ok(())
 }
 
-fn validate_tls(profile: &TlsProfile, path: &str, opaque: &mut usize) -> Result<(), PresetError> {
+fn validate_tls(
+    profile: &TlsProfile,
+    path: &str,
+    opaque: &mut usize,
+    allow_mirror: bool,
+) -> Result<(), PresetError> {
+    if profile.client_hello_mirror.is_some() {
+        return if allow_mirror {
+            Ok(())
+        } else {
+            Err(PresetError::invalid(
+                format!("{path}/client_hello_mirror"),
+                "connection-specific strict mirrors are not ordinary presets",
+            ))
+        };
+    }
     lktls::profile::validate(profile).map_err(|e| PresetError::invalid(path, e.to_string()))?;
     let mut shares = HashSet::new();
     if profile.key_share_curves.iter().any(|id| !shares.insert(id)) {

@@ -383,7 +383,7 @@ impl FlowControlPolicy for ThresholdFlowControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HpackFieldEncoding {
     /// Use indexed representation if the header is in the static/dynamic table.
-    /// Falls back to `IncrementalIndexing` if not found.
+    /// On a miss, use the policy's [`HpackEncodePolicy::encoding_for_index_miss`].
     Indexed,
 
     /// Literal Header Field with Incremental Indexing (adds to dynamic table).
@@ -404,8 +404,7 @@ pub enum HpackFieldEncoding {
 /// The `hpack` crate uses a fixed strategy (always incremental indexing
 /// with Huffman). Real browsers have subtly different patterns:
 ///
-/// - Chrome: uses static-table indices for well-known pseudo-headers,
-///   incremental + Huffman for everything else.
+/// - Chrome: encodes unmatched pseudo-headers without indexing, except `:authority`.
 /// - Firefox: similar to Chrome but with slight table management differences.
 /// - Safari: slightly different Huffman usage on certain headers.
 ///
@@ -424,6 +423,14 @@ pub trait HpackEncodePolicy: Send + Sync + std::fmt::Debug {
     /// This is called for each header in order. The return value controls
     /// the HPACK encoding used for that specific field.
     fn encoding_for(&self, name: &str, value: &str) -> HpackFieldEncoding;
+
+    /// Choose the literal representation after an `Indexed` field misses the
+    /// full name/value lookup. The default uses incremental indexing with Huffman.
+    fn encoding_for_index_miss(&self, _name: &str, _value: &str) -> HpackFieldEncoding {
+        HpackFieldEncoding::IncrementalIndexing {
+            huffman_value: true,
+        }
+    }
 
     /// Clone into a boxed trait object.
     fn box_clone(&self) -> Box<dyn HpackEncodePolicy>;
@@ -450,6 +457,7 @@ impl HpackEncodePolicy for DefaultHpackPolicy {
 /// Chrome-like HPACK policy.
 ///
 /// Pseudo-headers use indexed representation when available.
+/// On a miss, only `:authority` is inserted into the dynamic table.
 /// Regular headers use incremental indexing with Huffman encoding.
 /// `cookie` headers use incremental indexing with Huffman.
 #[derive(Debug, Clone)]
@@ -462,6 +470,19 @@ impl HpackEncodePolicy for ChromeHpackPolicy {
     fn encoding_for(&self, name: &str, _value: &str) -> HpackFieldEncoding {
         if name.starts_with(':') {
             HpackFieldEncoding::Indexed
+        } else {
+            HpackFieldEncoding::IncrementalIndexing {
+                huffman_value: true,
+            }
+        }
+    }
+
+    fn encoding_for_index_miss(&self, name: &str, value: &str) -> HpackFieldEncoding {
+        if name.starts_with(':') && name != ":authority" {
+            HpackFieldEncoding::WithoutIndexing {
+                huffman_value: crate::hpack_enc::huffman::encoded_len(value.as_bytes())
+                    < value.len(),
+            }
         } else {
             HpackFieldEncoding::IncrementalIndexing {
                 huffman_value: true,

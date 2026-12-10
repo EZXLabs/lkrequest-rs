@@ -32,7 +32,11 @@ pub(super) struct ExtensionMetadata {
 }
 
 impl ExtensionMetadata {
-    pub fn compile(profile: &TlsProfile, decoded: &BTreeMap<String, Arc<[u8]>>) -> Self {
+    pub fn compile(
+        profile: &TlsProfile,
+        decoded: &BTreeMap<String, Arc<[u8]>>,
+        mirror: Option<&crate::handshake::mirror::CompiledMirror>,
+    ) -> Self {
         let mut protocols: [Vec<ProtocolEntry>; 3] = Default::default();
         for (index, spec) in profile.extensions.iter().enumerate() {
             let slot = match spec.extension_type {
@@ -72,9 +76,25 @@ impl ExtensionMetadata {
             });
         }
         let protocols = protocols.map(Vec::into_boxed_slice);
-        let alpn_offer = protocols[0]
-            .first()
-            .map_or_else(|| Ok(Arc::from([])), |entry| entry.bytes.clone());
+        let alpn_offer = if let Some(mirror) = mirror {
+            let wire = mirror.wire();
+            match wire
+                .extensions
+                .iter()
+                .find(|extension| extension.extension_type == ext_type::ALPN)
+            {
+                Some(extension) => crate::extensions::alpn::parse_alpn_list_bytes(
+                    &wire.handshake[extension.payload.clone()],
+                )
+                .map(|names| names.into_iter().map(ToOwned::to_owned).collect())
+                .ok_or("invalid strict mirror ALPN payload"),
+                None => Ok(Arc::from([])),
+            }
+        } else {
+            protocols[0]
+                .first()
+                .map_or_else(|| Ok(Arc::from([])), |entry| entry.bytes.clone())
+        };
         let first = |entries: &[ProtocolEntry]| {
             entries
                 .first()
@@ -110,7 +130,8 @@ impl ExtensionMetadata {
                 (spec.extension_type == ext_type::TRUST_ANCHOR_IDS).then_some(index)
             })
             .collect();
-        let generated_tai_recovery = trust_anchors.len() == 1
+        let generated_tai_recovery = profile.client_hello_mirror.is_none()
+            && trust_anchors.len() == 1
             && matches!(
                 profile.extensions[trust_anchors[0]].source,
                 ExtensionSource::Auto | ExtensionSource::TrustAnchorIds { .. }

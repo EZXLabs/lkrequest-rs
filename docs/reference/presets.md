@@ -1,8 +1,8 @@
 # 指纹 preset 支持与验证矩阵
 
-本页区分两件事：**API 可以构造某个完整 preset**，以及**该 preset 的每一协议层是否有直接外部证据**。数据源是 `docs/data/preset-evidence.toml`，目录与 API 一致性审阅日期为 2026-11-18。本轮新增 Chrome 158 公网抓包，其他版本的采集日期和证据等级保持不变。
+本页区分两件事：**API 可以构造某个完整 preset**，以及**该 preset 的每一协议层是否有直接外部证据**。数据源是 `docs/data/preset-evidence.toml`，目录与 API 一致性审阅日期为 2026-12-09。本轮新增 Chrome 159 公网抓包。
 
-0.3.0 源码提供 21 个完整 preset，Rust 与 FFI 规范名称一致，不计 alias。各浏览器系列的最新版本为 **Chrome 158、Firefox 156、Safari 26.2**；默认仍为 **Chrome 155**，需要新版本时显式选择。
+0.3.1 源码提供 22 个完整 preset，Rust 与 FFI 规范名称一致，不计 alias。各浏览器系列的最新版本为 **Chrome 159、Firefox 156、Safari 26.2**；默认仍为 **Chrome 155**，需要新版本时显式选择。
 
 | 选择 | TLS / H2 | QUIC / H3 | 验证说明 |
 |---|---|---|---|
@@ -11,6 +11,7 @@
 | `chrome_156` | 支持 | 需要 `quic-h3` | Chrome 156.0.8078.48 的新连接 TLS/H2/QUIC/H3 已抓包，H2/H3 返回 200；行为边界策略继承 155 |
 | `chrome_157` | 支持 | 需要 `quic-h3` | Chrome 157.0.8103.39 的新连接 TLS/H2/QUIC/H3 已抓包，H2/H3 返回 200；稳定字段与 156 一致，行为策略继承 156 |
 | `chrome_158` | 支持 | 需要 `quic-h3` | Chrome 158.0.8127.37 的公网新连接 TLS/H2/QUIC/H3 已抓包，H2/H3 返回 200；稳定字段与 157 一致，行为边界策略继承 157 |
+| `chrome_159` | 支持 | 需要 `quic-h3` | Chrome 159.0.8154.59 的新连接 TLS/H2/QUIC/H3 已抓包，H2/H3 返回 200 |
 | `firefox_156` | 支持 | 未提供 | Firefox 156.0.1 的 TLS/H2 已抓包，库的完整 preset 已完成公网 H2 请求 |
 | `safari_26` | 支持 | 未提供 | 对应 Safari 26.2；TLS 有 BrowserLeaks 校准证据，H2 为离线 fixture 覆盖 |
 
@@ -47,6 +48,7 @@
 | `chrome_156` | 156.0.8078.48 | Windows | 是 | 是 | 是 |
 | `chrome_157` | 157.0.8103.39 | Windows | 是 | 是 | 是 |
 | `chrome_158` | 158.0.8127.37 | Windows | 是 | 是 | 是 |
+| `chrome_159` | 159.0.8154.59 | Windows | 是 | 是 | 是 |
 | `firefox_133` | 133 | 未记录 | 是 | 是 | 否 |
 | `firefox_147` | 147.0.3 | 未记录 | 是 | 是 | 否 |
 | `firefox_156` | 156.0.1 | Windows | 是 | 是 | 否 |
@@ -79,6 +81,7 @@ H3 profile 的“是”要求构建时启用 `quic-h3`；“否”表示该 pres
 | `chrome_156` | verified | verified | verified | verified | verified |
 | `chrome_157` | verified | verified | verified | verified | verified |
 | `chrome_158` | verified | verified | verified | verified | verified |
+| `chrome_159` | verified | verified | verified | verified | verified |
 | `firefox_133` | unverified | fixture-only | — | — | — |
 | `firefox_147` | verified | fixture-only | — | — | — |
 | `firefox_156` | verified | verified | — | — | — |
@@ -97,6 +100,7 @@ H3 profile 的“是”要求构建时启用 `quic-h3`；“否”表示该 pres
 - Firefox 156 的公共抓包验证了 TLS 和 H2，也观察到 Firefox QUIC Initial；由于当前实现不能精确表达非对称 stream window、`max_ack_delay=20`、active CID limit 8 和 Firefox Initial 布局，因此公开 preset 不启用 QUIC/H3。QUIC 采集记录仅用于后续研究，不代表已有可用 profile，所以表中标为“—”。
 - GREASE、extension order、CID、packet number、timing、ACK 和 retransmission 等随机/路径字段不能直接做整包 byte equality。Chrome 146 与 150–154 还额外包含逐连接生成的部分：保留 transport parameter 的 id 与 0–15 字节 payload、GREASE version 在可用版本列表中的位置、H3 保留 SETTINGS 的 id/value、control stream 上 0–3 字节的 GREASE 帧，以及 Initial 包内 CRYPTO 的拆分顺序与穿插的 PING/PADDING。这些字段只能按生成规则比对，不能按某一次抓包逐字节比对。
 - Chrome 157 的 Windows 157.0.8103.39 于 2026-11-05 完成 Cloudflare 和 peet.ws 采集：新连接的稳定 TLS/H2/QUIC 字段与 156 抓包一致，H3 SETTINGS、导航及 favicon 优先级与 H2/H3 200 响应均直接观察到。trust-anchor ID 按 Chrome 源码和六个原始样本保留排序，扩展位置仍随机排列；157 不继承旧 preset 的 ID shuffle。时钟、丢包、STOP、恢复及响应边界策略继承 156；ECH 内层和完整随机分布未验证。请求头值仍由调用方提供，默认 preset 保留 155。
+- 2026-12-09 使用 Windows Chrome 159.0.8154.59 采集 Cloudflare 和 example.com。新连接 TLS、H2 SETTINGS、QUIC 稳定传输参数、H3 SETTINGS 及导航和 favicon 优先级与 157 一致。两次 QUIC 采集中，版本 GREASE 的值和位置均有变化。时钟、丢包、STOP、会话恢复和响应边界策略沿用 157。
 - preset 能完成请求不代表该协议层已验证。验证必须同时记录浏览器版本、平台、采集日期、目标和规范化规则。
 
 选择和升级建议见[选择浏览器 preset](../guides/choosing-a-preset.md)。

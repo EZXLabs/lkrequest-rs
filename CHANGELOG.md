@@ -6,8 +6,25 @@ All important changes to this project will be documented in this file.
 
 ## Unreleased
 
+## lkrequest 0.3.1
+
+### Features
+
+- Add `chrome_159` for Windows Chrome 159.0.8154.59 across Rust, C FFI,
+  profile synthesis and the profile collector. Cloudflare and example.com
+  captures verify fresh TLS/H2 and Cloudflare QUIC/H3 navigation.
+
+- Extract editable TLS profiles from captured ClientHellos and support strict
+  mirroring of captured initial TLS records. Rust and C APIs expose both
+  workflows with validation for unsupported capture shapes.
+
 ### Fixes
 
+- Match Chromium HTTP/2 HPACK indexing for pseudo-headers. Use an indexed field
+  for exact matches, insert `:authority` on a miss, and encode other
+  pseudo-header misses as literals without indexing.
+- Upgrade cookie to 0.18.3, url to 2.5.9, hpke to 0.15.2, and serde_json to
+  1.0.157 to address RustSec findings in those dependency paths.
 - Complete P-521 key exchange, TLS 1.2/1.3 handshake signature verification,
   and certificate-chain verification for Firefox and Safari profiles.
 - Preserve post-handshake TLS alerts through HTTP/1.1 request errors, including

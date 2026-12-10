@@ -17,6 +17,10 @@ use crate::profile::{
 pub(crate) enum CopySite {
     FixedExtension,
     RawExtension,
+    MirrorHandshake,
+    MirrorCaptureInput,
+    MirrorKeyPatch,
+    MirrorValidationInput,
     PaddingRebuild,
     HelloExtensions,
     InnerPskIdentity,
@@ -31,9 +35,13 @@ pub(crate) enum CopySite {
     EchTranscriptMessage,
 }
 
-const SITES: [CopySite; 14] = [
+const SITES: [CopySite; 18] = [
     CopySite::FixedExtension,
     CopySite::RawExtension,
+    CopySite::MirrorHandshake,
+    CopySite::MirrorCaptureInput,
+    CopySite::MirrorKeyPatch,
+    CopySite::MirrorValidationInput,
     CopySite::PaddingRebuild,
     CopySite::HelloExtensions,
     CopySite::InnerPskIdentity,
@@ -54,6 +62,8 @@ struct Counts {
     calls: [usize; SITES.len()],
     hex_decodes: usize,
     hex_input_bytes: usize,
+    capture_parses: usize,
+    capture_input_bytes: usize,
     index_orders: usize,
     selected_index_bytes: usize,
 }
@@ -84,6 +94,13 @@ pub(crate) fn hex_decode(bytes: usize) {
     update(|counts| {
         counts.hex_decodes += 1;
         counts.hex_input_bytes += bytes;
+    });
+}
+
+pub(crate) fn capture_parse(bytes: usize) {
+    update(|counts| {
+        counts.capture_parses += 1;
+        counts.capture_input_bytes += bytes;
     });
 }
 
@@ -131,9 +148,10 @@ fn report(case: &str, phase: &str, counts: Counts, output_bytes: usize) {
             "kind": "config_encoding_copy_sites", "case": case, "phase": phase,
             "observed_copy_bytes": counts.bytes.iter().sum::<usize>(), "sites": sites,
             "hex_decodes": counts.hex_decodes, "hex_input_bytes": counts.hex_input_bytes,
+            "capture_parses": counts.capture_parses, "capture_input_bytes": counts.capture_input_bytes,
             "index_orders": counts.index_orders, "selected_index_bytes": counts.selected_index_bytes,
             "output_bytes": output_bytes, "total_copy_bytes": null, "elapsed_ns": null,
-            "scope": "executed selected builder/compiled-encoding copy sites",
+            "scope": "executed selected builder/compiled-encoding/mirror-validation copy sites",
             "excludes": ["other extension codecs", "record framing", "non-builder transcripts", "HPKE internals", "allocator relocation", "metadata clones", "stack and header writes"],
         })
     );
@@ -149,6 +167,27 @@ fn builder(config: &CompiledClientConfig) -> ClientHelloBuilder<'_> {
 
 fn assert_reused(counts: Counts) {
     assert_eq!(counts.hex_decodes, 0, "reused static hex must stay decoded");
+    assert_eq!(
+        counts.capture_parses, 0,
+        "reused mirror capture must stay parsed"
+    );
+}
+
+fn mirror_profile() -> TlsProfile {
+    let mut profile = presets::chrome_155();
+    profile.randomization = None;
+    profile.session_resumption.tls13_psk = false;
+    profile.session_resumption.tls12_session_ticket = false;
+    let capture = ClientHelloBuilder::new(&profile, "localhost")
+        .build()
+        .unwrap();
+    profile.client_hello_mirror = Some(super::mirror::StrictClientHello {
+        input: crate::crypto::to_hex(&capture.message),
+        mirror_initial_records: false,
+        confirmed_ech_grease: true,
+        confirmed_static_extensions: Vec::new(),
+    });
+    profile
 }
 
 fn ech_config() -> Vec<u8> {
@@ -197,11 +236,13 @@ fn compiled_encoding_copy_sites_and_reuse_are_observable() {
         ("editable", ordered),
         ("shuffle", shuffled),
         ("padding", padded),
+        ("mirror", mirror_profile()),
     ];
-    assert_eq!(cases.len(), 3);
+    assert_eq!(cases.len(), 4);
     for (name, profile) in cases {
         let (config, cold) = observe(|| compile(profile));
         assert!(cold.hex_decodes > 0);
+        assert_eq!(cold.capture_parses, usize::from(name == "mirror"));
         report(name, "cold_compile", cold, 0);
         let template = ClientConfigTemplate::from_compiled(config.clone());
         let (cached, cache) = observe(|| template.compile().unwrap());
@@ -213,12 +254,23 @@ fn compiled_encoding_copy_sites_and_reuse_are_observable() {
             let (output, counts) = observe(|| builder(&config).build().unwrap());
             validate_output(&output);
             assert_reused(counts);
-            assert!(counts.bytes[CopySite::FixedExtension as usize] > 0);
-            assert_eq!(counts.index_orders, 1);
-            assert!(
-                counts.selected_index_bytes
-                    <= config.profile().extensions.len() * std::mem::size_of::<usize>()
-            );
+            if name == "mirror" {
+                assert_eq!(
+                    counts.bytes[CopySite::MirrorHandshake as usize],
+                    output.message.len()
+                );
+                assert_eq!(
+                    counts.bytes[CopySite::MirrorValidationInput as usize],
+                    output.message.len()
+                );
+            } else {
+                assert!(counts.bytes[CopySite::FixedExtension as usize] > 0);
+                assert_eq!(counts.index_orders, 1);
+                assert!(
+                    counts.selected_index_bytes
+                        <= config.profile().extensions.len() * std::mem::size_of::<usize>()
+                );
+            }
             if name == "padding" {
                 assert!(counts.bytes[CopySite::PaddingRebuild as usize] > 0);
             }

@@ -2212,6 +2212,11 @@ impl ClientBuilder {
                 ));
             }
             for profile in std::iter::once(&tls_profile).chain(quic_tls_profile.iter()) {
+                if profile.client_hello_mirror.is_some() {
+                    return Err(crate::error::Error::InvalidConfig(
+                        "TAI negotiation cannot modify a strict ClientHello mirror".into(),
+                    ));
+                }
                 if !profile
                     .extensions
                     .iter()
@@ -2275,6 +2280,7 @@ impl ClientBuilder {
                 quic_profile.as_ref(),
                 &default_protocol_policy,
                 &crate::preset::PresetLimits::default(),
+                true,
             )
             .map_err(|error| crate::error::Error::InvalidConfig(error.to_string()))?;
         }

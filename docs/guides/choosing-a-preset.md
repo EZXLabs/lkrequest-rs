@@ -13,9 +13,9 @@
 未指定 preset 的 builder 和 `default` alias 均选择完整 `chrome_155` preset。
 需要维持旧版本时显式指定 `chrome_144`。
 
-0.3.0 当前提供 21 个完整 preset；各系列最新版本分别为 Chrome 158、Firefox 156 和 Safari 26.2：
+0.3.1 提供 22 个完整 preset；各系列最新版本分别为 Chrome 159、Firefox 156 和 Safari 26.2：
 
-- Chrome：`chrome_131`、`chrome_144`–`chrome_158`；
+- Chrome：`chrome_131`、`chrome_144`–`chrome_159`；
 - Firefox：`firefox_133`、`firefox_147`、`firefox_156`；
 - Safari：`safari_18`、`safari_26`。
 
@@ -28,6 +28,7 @@
 | Chrome 156 | `chrome_156` | Windows 156.0.8078.48 的新连接 TLS/H2/QUIC/H3 已抓包；传输及响应边界策略继承 155 |
 | Chrome 157 | `chrome_157` | Windows 157.0.8103.39 的新连接 TLS/H2/QUIC/H3 已抓包；稳定字段与 156 一致，行为边界策略继承 156 |
 | Chrome 158 | `chrome_158` | Windows 158.0.8127.37 的公网 TLS/H2/QUIC/H3 已抓包并返回 200；稳定字段与 157 一致，行为边界策略继承 157 |
+| Chrome 159 | `chrome_159` | Windows 159.0.8154.59 的新连接 TLS/H2/QUIC/H3 已抓包，导航稳定字段与 157 一致 |
 | Firefox 156 | `firefox_156` | TLS/H2；不提供 QUIC/H3 profile |
 | Safari 26.2 | `safari_26` | TLS/H2；TLS 有 BrowserLeaks 校准证据，H2 为 fixture 覆盖，不提供 QUIC/H3 profile |
 
@@ -39,11 +40,11 @@ Chrome 154.0.8037.58 与 Firefox 156.0.1 的采集平台均为 Windows。启用 
 use lkrequest::Client;
 
 let client = Client::builder()
-    .preset(lkrequest::preset::chrome_158())
+    .preset(lkrequest::preset::chrome_159())
     .build();
 ```
 
-这会显式选择 0.3.0 新增的 Chrome 158；省略 `.preset(...)` 时仍使用 Chrome 155。Chrome 156、157 已在 0.2.5 中提供。
+这会显式选择 Chrome 159；省略 `.preset(...)` 时仍使用 Chrome 155。Chrome 156、157 已在 0.2.5 中提供。
 
 不要使用“最新 Chrome”作为不可审计的运行时概念。升级 preset 时应作为显式代码改动，并重新验证目标平台、TLS、H2，以及启用 H3 时的 QUIC/H3 层。
 
@@ -69,6 +70,7 @@ Safari 26.2 使用 `lkrequest::preset::safari_26()`。函数名中的 `26` 对�
 ## FFI 名称
 
 `lk_client_builder_set_preset(builder, "chrome_158")`、
+`lk_client_builder_set_preset(builder, "chrome_159")`、
 `lk_client_builder_set_preset(builder, "firefox_156")` 和
 `lk_client_builder_set_preset(builder, "safari_26")` 使用与 Rust 函数相同的规范名称。
 FFI 另外接受 `default`（Chrome 155）和 `safari_26_2`（Safari 26.2）alias。
@@ -96,6 +98,10 @@ Chrome 157.0.8103.39 的 Windows 导航使用 `Chrome/157.0.0.0`，
 Chrome 158.0.8127.37 的 Windows 导航使用 `Chrome/158.0.0.0`，
 `sec-ch-ua` 为 `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"`。
 导航 `Accept` 与 157 样本相同。`chrome_158()` 仍不自动注入这些请求头值。
+
+Chrome 159.0.8154.59 的 Windows 导航使用 `Chrome/159.0.0.0`。本次 H2 和
+H3 采集的 `sec-ch-ua` 为 `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`。
+`chrome_159()` 的请求头值由调用方设置。
 
 如果目标要求自定义 User-Agent，应把它视为一个新的组合配置，并记录：
 

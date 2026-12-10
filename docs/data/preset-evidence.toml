@@ -298,6 +298,24 @@ quic_transport = "verified"
 h3_settings = "verified"
 
 [[preset]]
+name = "chrome_159"
+browser_version = "159.0.8154.59"
+platform = "Windows"
+captured_at = "2026-12-09"
+evidence = ["CHANGELOG.md", "lktls/profiles/chrome_159.json", "lkrequest/tests/fixtures/fingerprints/chrome_159_tls_fresh.json", "lkrequest/tests/fixtures/fingerprints/chrome_159_h2.json", "lkrequest/tests/fixtures/fingerprints/chrome_159_quic.json", "lkrequest/tests/fixtures/fingerprints/chrome_159_quic_tls_fresh.json"]
+notes = ["Three fresh TCP and two fresh QUIC ClientHellos match the normalized Chrome 157 fields and the raw order of the 28 trust-anchor IDs.", "Cloudflare and example.com navigation H2 settings and priority match Chrome 157. Cloudflare H2 and H3 and example.com H2 returned HTTP 200.", "Both Cloudflare QUIC samples show 1250-byte Initial datagrams, 8-byte initial DCID, empty SCID, and the same non-GREASE parameters. The version GREASE value and its position vary.", "Decoded H3 SETTINGS, navigation and favicon priority match Chrome 157. Timing, loss, STOP, resumption, ECH inner policy and response edge cases inherit Chrome 157. Header values are caller supplied."]
+[preset.support]
+rust = true
+ffi = true
+h3 = true
+[preset.layers]
+tcp_tls = "verified"
+h2 = "verified"
+quic_tls = "verified"
+quic_transport = "verified"
+h3_settings = "verified"
+
+[[preset]]
 name = "firefox_133"
 browser_version = "133"
 platform = "unspecified"

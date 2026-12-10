@@ -91,6 +91,7 @@ impl QuicConstraints {
                 crate::profile::chrome_156_quic(),
                 crate::profile::chrome_157_quic(),
                 crate::profile::chrome_158_quic(),
+                crate::profile::chrome_159_quic(),
             ],
         }
     }
@@ -183,6 +184,7 @@ mod tests {
             ("chrome_156_quic", crate::profile::chrome_156_quic()),
             ("chrome_157_quic", crate::profile::chrome_157_quic()),
             ("chrome_158_quic", crate::profile::chrome_158_quic()),
+            ("chrome_159_quic", crate::profile::chrome_159_quic()),
         ]
     }
 

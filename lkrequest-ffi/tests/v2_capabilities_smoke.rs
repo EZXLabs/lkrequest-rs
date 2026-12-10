@@ -1542,6 +1542,15 @@ fn chrome_158_preset_is_exposed_through_ffi() {
 }
 
 #[test]
+fn chrome_159_preset_is_exposed_through_ffi() {
+    let _guard = V2_TEST_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    assert_eq!(
+        browser_preset_ffi_extensions_work("chrome_159", "Chrome 159", true, 15_663_105),
+        3
+    );
+}
+
+#[test]
 fn default_clients_use_chrome_155_and_explicit_144_remains_available() {
     let _guard = V2_TEST_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
     unsafe {
